@@ -45,6 +45,8 @@ def x11(root):
     x.XCreateSimpleWindow.restype = c.c_ulong
     x.XCreateSimpleWindow.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_uint, c.c_ulong, c.c_ulong]
     x.XStoreName.argtypes = [c.c_void_p, c.c_ulong, c.c_char_p]
+    x.XSetWindowBackground.argtypes = [c.c_void_p, c.c_ulong, c.c_ulong]
+    x.XClearWindow.argtypes = [c.c_void_p, c.c_ulong]
     x.XMapWindow.argtypes = [c.c_void_p, c.c_ulong]
     x.XFlush.argtypes = [c.c_void_p]
     x.XCloseDisplay.argtypes = [c.c_void_p]
@@ -70,7 +72,12 @@ def x11(root):
         at = ((height // 2) * width + width // 2) * 4
         if data[at:at + 4] != bytes([18, 52, 86, 255]):
             raise RuntimeError('X11 colors differ: ' + repr(data[at:at + 4]))
-        frame(capture)
+        x.XSetWindowBackground(display, window, 0x654321)
+        x.XClearWindow(display, window)
+        x.XFlush(display)
+        _, _, updated = frame(capture)
+        if updated[at:at + 4] != bytes([101, 67, 33, 255]):
+            raise RuntimeError('Changed X11 pixels did not reach the mirror')
         return {'mode': 'x11', 'passed': True, 'width': width, 'height': height, 'checks': ['enumeration', 'RGBA colors', 'fresh frames']}
     finally:
         if capture:

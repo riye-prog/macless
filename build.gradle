@@ -46,6 +46,17 @@ dependencies {
     if (project.hasProperty('mcopt')) runtimeOnly files(project.property('mcopt').toString())
 }
 
+if (nativeOs == 'linux' && nativeCpu == 'arm64') {
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == 'org.lwjgl' && requested.name == 'lwjgl-freetype' && requested.version == '3.4.3-mojang-2.15.0') {
+                useVersion '3.4.3'
+                because 'Mojang does not publish the Linux ARM64 FreeType native'
+            }
+        }
+    }
+}
+
 java {
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25

@@ -11,6 +11,23 @@ class Image(c.Structure):
     _fields_ = [('width', c.c_int), ('height', c.c_int), ('xoffset', c.c_int), ('format', c.c_int), ('data', c.c_void_p), ('byte_order', c.c_int), ('bitmap_unit', c.c_int), ('bitmap_bit_order', c.c_int), ('bitmap_pad', c.c_int), ('depth', c.c_int), ('bytes_per_line', c.c_int), ('bits_per_pixel', c.c_int), ('red_mask', c.c_ulong), ('green_mask', c.c_ulong), ('blue_mask', c.c_ulong), ('obdata', c.c_void_p), ('functions', c.c_void_p * 6)]
 
 
+class Visual(c.Structure):
+    _fields_ = [('ext_data', c.c_void_p), ('id', c.c_ulong), ('visual_class', c.c_int),
+                ('red_mask', c.c_ulong), ('green_mask', c.c_ulong), ('blue_mask', c.c_ulong),
+                ('bits_per_rgb', c.c_int), ('map_entries', c.c_int)]
+
+
+class WindowAttributes(c.Structure):
+    _fields_ = [('x', c.c_int), ('y', c.c_int), ('width', c.c_int), ('height', c.c_int),
+                ('border_width', c.c_int), ('depth', c.c_int), ('visual', c.POINTER(Visual)),
+                ('root', c.c_ulong), ('window_class', c.c_int), ('bit_gravity', c.c_int),
+                ('win_gravity', c.c_int), ('backing_store', c.c_int), ('backing_planes', c.c_ulong),
+                ('backing_pixel', c.c_ulong), ('save_under', c.c_int), ('colormap', c.c_ulong),
+                ('map_installed', c.c_int), ('map_state', c.c_int), ('all_events', c.c_long),
+                ('your_events', c.c_long), ('excluded_events', c.c_long),
+                ('override_redirect', c.c_int), ('screen', c.c_void_p)]
+
+
 def library(name):
     path = ctypes.util.find_library(name)
     if not path:
@@ -95,6 +112,13 @@ def main():
         if len(sys.argv) != 3 or sys.argv[1] != '--capture':
             raise RuntimeError('Expected --list or --capture window')
         target = int(sys.argv[2])
+        signature(x, 'XGetWindowAttributes', c.c_int, [pointer, window, c.POINTER(WindowAttributes)])
+        attributes = WindowAttributes()
+        if not x.XGetWindowAttributes(display, target, c.byref(attributes)) or not attributes.visual:
+            raise RuntimeError('The selected window is unavailable')
+        visual = attributes.visual.contents
+        if (visual.red_mask, visual.green_mask, visual.blue_mask) != (0xff0000, 0xff00, 0xff):
+            raise RuntimeError('Window capture requires a TrueColor X11 window')
         composite = library('Xcomposite')
         signature(composite, 'XCompositeRedirectWindow', None, [pointer, window, c.c_int])
         signature(composite, 'XCompositeNameWindowPixmap', window, [pointer, window])
@@ -117,7 +141,7 @@ def main():
                 continue
             try:
                 value = image.contents
-                if value.bits_per_pixel != 32 or value.red_mask != 0xff0000 or value.blue_mask != 0xff:
+                if value.bits_per_pixel != 32:
                     raise RuntimeError('Window capture requires a 24 or 32-bit TrueColor X11 display')
                 data = c.string_at(value.data, value.bytes_per_line * height)
                 frame = width, height, value.bytes_per_line, data
