@@ -1,5 +1,10 @@
 package dev.riye.toolscreen.mixin;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.riye.toolscreen.MenuCursorPosition;
+import dev.riye.toolscreen.ToolscreenScreen;
+import org.lwjgl.sdl.SDLMouse;
+import org.lwjgl.system.MemoryStack;
 import dev.riye.toolscreen.BoatEyeMouse;
 import dev.riye.toolscreen.NativeBridge;
 import dev.riye.toolscreen.Toolscreen;
@@ -19,6 +24,44 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MouseHandler.class)
 public abstract class MouseSensitivityMixin {
+    @Unique private MenuCursorPosition macscreenFreeCursor;
+
+    @Inject(method="grabMouse",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/platform/InputConstants;grabMouse(Lcom/mojang/blaze3d/platform/Window;DD)V"))
+    private void macscreenRememberCursor(CallbackInfo callback) {
+        macscreenFreeCursor=null;
+        if(!Toolscreen.ready||!NativeBridge.preserveMenuCursor())return;
+        long window=net.minecraft.client.Minecraft.getInstance().getWindow().handle();
+        try(var stack=MemoryStack.stackPush()){
+            var x=stack.mallocFloat(1);
+            var y=stack.mallocFloat(1);
+            SDLMouse.SDL_GetMouseState(x,y);
+            macscreenFreeCursor=new MenuCursorPosition(window,x.get(0),y.get(0));
+        }
+    }
+
+    @Redirect(method="releaseMouse",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/platform/InputConstants;releaseMouse(Lcom/mojang/blaze3d/platform/Window;DD)V"))
+    private void macscreenReleaseCursor(Window window,double x,double y) {
+        var game=net.minecraft.client.Minecraft.getInstance();
+        var saved=macscreenFreeCursor;
+        macscreenFreeCursor=null;
+        if(saved==null||saved.window()!=window.handle()||!(game.gui.screen() instanceof ToolscreenScreen)||!Toolscreen.ready||!NativeBridge.preserveMenuCursor()){
+            InputConstants.releaseMouse(window,x,y);
+            return;
+        }
+        xpos=saved.windowX(window.getScreenWidth());
+        ypos=saved.windowY(window.getScreenHeight());
+        if(!SDLMouse.SDL_SetWindowRelativeMouseMode(window.handle(),false)){
+            InputConstants.releaseMouse(window,xpos,ypos);
+            return;
+        }
+        try(var stack=MemoryStack.stackPush()){
+            var currentX=stack.mallocFloat(1);
+            var currentY=stack.mallocFloat(1);
+            SDLMouse.SDL_GetMouseState(currentX,currentY);
+            if(Math.abs(currentX.get(0)-xpos)>.5||Math.abs(currentY.get(0)-ypos)>.5)SDLMouse.SDL_WarpMouseInWindow(window.handle(),(float)xpos,(float)ypos);
+        }
+    }
+
     @Shadow private double accumulatedDX;
     @Shadow private double accumulatedDY;
     @Shadow private double xpos;

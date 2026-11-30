@@ -15,7 +15,7 @@ public final class ToolscreenScreen extends Screen {
     private boolean previewCaptured;
 
     public ToolscreenScreen(Screen previous) {
-        super(Component.literal("Macless"));
+        super(Component.literal("Macscreen"));
         this.previous = previous;
     }
 

@@ -1,6 +1,6 @@
 import ctypes
 import unittest
-from test_native import LIBRARY,UiSession
+from test_native import LIBRARY,UiSession,plan
 
 
 LIBRARY.ts_ui_text.argtypes=[ctypes.c_uint]
@@ -65,6 +65,17 @@ class UiInputTests(unittest.TestCase):
         self.ui.release()
         self.assertEqual(LIBRARY.ts_get(1),384)
         self.assertEqual(LIBRARY.ts_get(36),1)
+
+    def test_ninjabrain_can_be_added_from_the_layer_menu(self):
+        self.ui.key(ord('1'),192)
+        self.click_control(9200)
+        self.click_control(9208)
+        LIBRARY.ts_image_size(100,490,262)
+        self.assertTrue(any(row[19]==100 for row in plan()))
+        self.click_control(9200)
+        self.click_control(9208)
+        LIBRARY.ts_image_size(101,490,262)
+        self.assertFalse(any(row[19]==101 for row in plan()))
 
 
 if __name__=='__main__':

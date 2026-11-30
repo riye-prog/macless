@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "toolscreen-native",
-  "version": "1.0.2+26.3",
-  "name": "Macless",
+  "provides": ["macscreen"],
+  "version": "1.0.15+26.3",
+  "name": "Macscreen",
   "description": "Native speedrunning compositor for Minecraft 26.3 on macOS, Windows, and Linux.",
   "environment": "client",
   "entrypoints": {"client": ["dev.riye.toolscreen.Toolscreen"]},

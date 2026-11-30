@@ -11,11 +11,11 @@ import time
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 VERSION=json.loads((ROOT/'src/main/resources/fabric.mod.json').read_text())['version'].split('+')[0]
-REVIEW=ROOT/'verification'/('macless-'+VERSION)
+REVIEW=ROOT/'verification'/('macscreen-'+VERSION)
 
 
 def modern():
-    jar=ROOT/'build/libs'/('macless-'+VERSION+'+26.3.jar')
+    jar=ROOT/'build/libs'/('macscreen-'+VERSION+'+26.3.jar')
     directory=REVIEW/'release-client-26.3'
     (directory/'mods').mkdir(parents=True,exist_ok=True)
     for old in (directory/'mods').glob('*.jar'):old.unlink()
@@ -31,7 +31,7 @@ def modern():
             deadline=time.monotonic()+90
             while time.monotonic()<deadline:
                 text=log.read_text()
-                if 'Macless native core loaded' in text and 'minecraft:textures/atlas/gui.png-atlas' in text:
+                if 'Macscreen native core loaded' in text and 'minecraft:textures/atlas/gui.png-atlas' in text:
                     time.sleep(3)
                     break
                 if process.poll() is not None:raise RuntimeError('Release client exited; see '+str(log))
@@ -50,7 +50,7 @@ def modern():
 
 if __name__=='__main__':
     results=[modern()]
-    command=['python3','tools/verify_prism.py','--launcher-log',os.environ['MACLESS_PRISM_LOG'],'--instance',os.environ['MACLESS_PRISM_INSTANCE'],'--jar',str(ROOT/'legacy/build/libs'/('macless-'+VERSION+'+1.16.1.jar')),'--boot']
+    command=['python3','tools/verify_prism.py','--launcher-log',os.environ['MACLESS_PRISM_LOG'],'--instance',os.environ['MACLESS_PRISM_INSTANCE'],'--jar',str(ROOT/'legacy/build/libs'/('macscreen-'+VERSION+'+1.16.1.jar')),'--boot']
     with (REVIEW/'legacy-release-boot-launch.log').open('w') as output:subprocess.run(command,cwd=ROOT,stdout=output,stderr=subprocess.STDOUT,check=True,timeout=120)
     results.append(json.loads((REVIEW/'legacy-release-boot.json').read_text()))
     (REVIEW/'release-boot.json').write_text(json.dumps({'passed':True,'version':VERSION,'clients':results},indent=2)+'\n')

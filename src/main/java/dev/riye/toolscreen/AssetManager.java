@@ -15,12 +15,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public final class AssetManager {
-    private static final ExecutorService IO=Executors.newSingleThreadExecutor(task->{Thread thread=new Thread(task,"Macless image loader");thread.setDaemon(true);return thread;});
+    private static final ExecutorService IO=Executors.newSingleThreadExecutor(task->{Thread thread=new Thread(task,"Macscreen image loader");thread.setDaemon(true);return thread;});
     private static final Map<Integer,Asset> assets=new HashMap<>();
     private static final class Asset {
         final int id;
         final String path;
         final boolean remote;
+        long nextPoll;
         NativeImage pending;
         NativeImage live;
         volatile String error;
@@ -31,7 +32,7 @@ public final class AssetManager {
         GpuTextureView view;
         Asset(int id,String path){this.id=id;this.path=path;remote=path.startsWith("window:")||path.startsWith("browser:");}
         synchronized void close(){canceled=true;if(remote)NativeBridge.stopSource(id);if(view!=null)view.close();if(texture!=null)texture.close();if(pending!=null)pending.close();if(live!=null)live.close();pending=null;live=null;}
-        synchronized void accept(NativeImage image){if(canceled)image.close();else pending=image;}
+        synchronized void accept(NativeImage image){if(canceled)image.close();else{if(pending!=null)pending.close();pending=image;}}
         synchronized NativeImage take(){NativeImage result=pending;pending=null;return result;}
     }
     private AssetManager(){}
@@ -58,24 +59,36 @@ public final class AssetManager {
     }
 
     private static void updateRemote(CommandEncoder encoder,Asset asset){
+        long now=System.nanoTime();
+        if(now<asset.nextPoll)return;
+        asset.nextPoll=now+33_333_333L;
         int[] info=NativeBridge.sourceInfo(asset.id);
         String error=NativeBridge.sourceError(asset.id);
-        if(!error.isEmpty())publishStatus(asset,0,0,error);
+        if(!error.isEmpty()){publishStatus(asset,0,0,error);return;}
         if(info[0]<=0||info[1]<=0||info[2]==asset.sequence)return;
         int maximum=RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
         if(info[0]>maximum||info[1]>maximum||(long)info[0]*info[1]>16777216)throw new IllegalArgumentException("Capture exceeds texture limits");
-        if(asset.live==null||asset.live.getWidth()!=info[0]||asset.live.getHeight()!=info[1]){if(asset.live!=null)asset.live.close();asset.live=new NativeImage(info[0],info[1],false);}
+        if(asset.live==null||asset.live.getWidth()!=info[0]||asset.live.getHeight()!=info[1]){
+            NativeImage next=new NativeImage(info[0],info[1],false);
+            if(asset.live!=null)asset.live.close();
+            asset.live=next;
+        }
         int sequence=NativeBridge.readSource(asset.id,asset.live.getPixelBytes(),asset.sequence);
-        if(sequence>0){asset.sequence=sequence;upload(encoder,asset,asset.live);}
+        if(sequence>0){upload(encoder,asset,asset.live);asset.sequence=sequence;}
     }
 
     private static void upload(CommandEncoder encoder,Asset asset,NativeImage image){
         int maximum=RenderSystem.getDevice().getDeviceInfo().limits().maxTextureSize();
         if(image.getWidth()>maximum||image.getHeight()>maximum||(long)image.getWidth()*image.getHeight()>16777216)throw new IllegalArgumentException("Image exceeds texture limits");
         if(asset.texture==null||asset.texture.getWidth(0)!=image.getWidth()||asset.texture.getHeight(0)!=image.getHeight()){
-            if(asset.view!=null)asset.view.close();if(asset.texture!=null)asset.texture.close();
-            asset.texture=RenderSystem.getDevice().createTexture("Macless source "+asset.id,GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,GpuFormat.RGBA8_UNORM,image.getWidth(),image.getHeight(),1,1);
-            asset.view=RenderSystem.getDevice().createTextureView(asset.texture);
+            GpuTexture texture=RenderSystem.getDevice().createTexture("Macscreen source "+asset.id,GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,GpuFormat.RGBA8_UNORM,image.getWidth(),image.getHeight(),1,1);
+            GpuTextureView view;
+            try{view=RenderSystem.getDevice().createTextureView(texture);}
+            catch(Throwable failure){texture.close();throw failure;}
+            if(asset.view!=null)asset.view.close();
+            if(asset.texture!=null)asset.texture.close();
+            asset.texture=texture;
+            asset.view=view;
         }
         encoder.writeToTexture(asset.texture,image);
         publishStatus(asset,image.getWidth(),image.getHeight(),"");
@@ -83,7 +96,7 @@ public final class AssetManager {
 
     private static void publishStatus(Asset asset,int width,int height,String error){
         String status=width+"x"+height+":"+error;
-        if(!asset.status.equals(status)){asset.status=status;var window=net.minecraft.client.Minecraft.getInstance().getWindow();NativeBridge.assetStatus(asset.id,width,height,error,window.getWidth(),window.getHeight());if(!error.isEmpty())Toolscreen.LOGGER.warn("Macless source {}: {}",asset.path,error);}
+        if(!asset.status.equals(status)){asset.status=status;var window=net.minecraft.client.Minecraft.getInstance().getWindow();NativeBridge.assetStatus(asset.id,width,height,error,window.getWidth(),window.getHeight());if(!error.isEmpty())Toolscreen.LOGGER.warn("Macscreen source {}: {}",asset.path,error);}
     }
 
     public static GpuTextureView texture(int id){Asset asset=assets.get(id);return asset==null?null:asset.view;}

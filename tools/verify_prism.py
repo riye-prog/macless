@@ -61,7 +61,7 @@ def verify(launcher_log, instance, jar, visual=False, visual_world=False, boot=F
                 deadline=time.monotonic()+90
                 while time.monotonic()<deadline:
                     content=log.read_text()
-                    if "Macless native core loaded" in content and "Created: 256x256x0 minecraft:textures/atlas/paintings.png-atlas" in content:
+                    if "Macscreen native core loaded" in content and "Created: 256x256x0 minecraft:textures/atlas/paintings.png-atlas" in content:
                         time.sleep(3)
                         break
                     if process.poll() is not None:raise RuntimeError("Release client exited before startup: "+str(log))
@@ -73,7 +73,7 @@ def verify(launcher_log, instance, jar, visual=False, visual_world=False, boot=F
         content=log.read_text()
         assert not re.search(r"NoClassDefFoundError|NoSuchMethodError|Toolscreen renderer failed|could not start",content)
         receipt={"passed":True,"version":version,"minecraft":"1.16.1","variant":"release","jar_sha256":hashlib.sha256(jar.read_bytes()).hexdigest(),"java":java,"lwjgl":"3.3.1-mmachina.1","mod_count":count,"scope":"exact packaged jar; title-screen startup; intentional termination", "log_sha256":hashlib.sha256(log.read_bytes()).hexdigest()}
-        (ROOT/"verification"/("macless-"+version)/"legacy-release-boot.json").write_text(json.dumps(receipt,indent=2)+"\n")
+        (ROOT/"verification"/("macscreen-"+version)/"legacy-release-boot.json").write_text(json.dumps(receipt,indent=2)+"\n")
         print(json.dumps(receipt))
         return
     with log.open("w") as output:

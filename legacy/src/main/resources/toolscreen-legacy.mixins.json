@@ -3,17 +3,25 @@
   "package": "dev.riye.toolscreen.mixin",
   "compatibilityLevel": "JAVA_17",
   "client": [
+    "RecipeSearchAccess",
+    "CreativeSearchAccess",
     "LegacyMinecraftMixin",
     "LegacyRendererMixin",
     "LegacyWindowMixin",
     "LegacyKeyboardMixin",
+    "KeyMappingMixin",
     "LegacyMouseMixin",
     "LegacyDebugMixin",
     "LegacyProfilerAccess",
     "LegacyImagePixels",
     "LegacyImageMixin",
     "LegacyPauseAccess",
-    "LegacyMouseAccess"
+    "LegacyMouseAccess",
+    "LegacySeedQueueGpuMixin",
+    "LegacyRankedScissorMixin",
+    "LegacyRankedScissorStackMixin",
+    "LegacyRankedStencilMixin",
+    "LegacyRankedReplayBlurMixin"
   ],
   "injectors": {
     "defaultRequire": 1

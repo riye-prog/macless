@@ -3,9 +3,13 @@
   "package": "dev.riye.toolscreen.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "RecipeSearchAccess",
+    "CreativeSearchAccess",
+    "RecipeScreenAccess",
     "GameRendererMixin",
     "MinecraftMixin",
     "KeyboardMixin",
+    "KeyMappingMixin",
     "WindowMixin",
     "PipelineAccessor",
     "MouseSensitivityMixin",

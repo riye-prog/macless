@@ -54,8 +54,15 @@ constexpr int previewRoute=0;
 bool commandPaletteRequested=false;
 int selectedImage=-1;
 int bindingMode=-1;
-int bindingRemapScan=-1;
-int bindingRemapKey=0;
+enum class RebindStep { Idle, Source, Output };
+struct RebindCapture {
+    RebindStep step=RebindStep::Idle;
+    int originalScan=0,waitingRelease=0;
+    toolscreen::KeyRemap row{};
+    std::string error;
+    bool active() const {return step!=RebindStep::Idle;}
+};
+RebindCapture rebindCapture;
 std::set<int> bindingCollected;
 std::set<int> bindingPressed;
 bool closeRequested=false;
@@ -291,7 +298,7 @@ bool pageTab(const char* label,int page,float width){
     ImGui::PushID(label);auto position=ImGui::GetCursorScreenPos();bool active=selectedPage==page;
     ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0,0,0,0));ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.16f,.18f,.20f,1));ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.21f,.23f,.25f,1));ImGui::PushStyleColor(ImGuiCol_Text,active?bright:muted);
     bool pressed=button(label,ImVec2(width,34*scale));if(active)ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(position.x+12*scale,position.y+33*scale),ImVec2(position.x+width-12*scale,position.y+35*scale),color(accent),scale);
-    ImGui::PopStyleColor(4);ImGui::PopID();if(pressed){selectedPage=page;finishDrag();}return pressed;
+    ImGui::PopStyleColor(4);ImGui::PopID();if(pressed&&selectedPage!=page){selectedPage=page;finishDrag();rebindCapture={};bindingMode=-1;bindingPressed.clear();bindingCollected.clear();}return pressed;
 }
 
 void sensitivityControl(const char* text,int key){
@@ -413,7 +420,7 @@ void compositionCanvas(float availableHeight){
     for(auto& layer:layers)if(layer[18]>0&&int(state[0])==3){Bounds box{canvas.x+layer[4]*canvas.w,canvas.y+(1-layer[5]-layer[7])*canvas.h,layer[6]*canvas.w,layer[7]*canvas.h};objects.push_back({box,0,0});}
     for(auto& source:toolscreen::images()){auto& v=source.values;if(source.id!=int(state[121])&&v[0]>.5&&(int(v[14])&(1<<int(state[0])))&&(int(v[32])&(1<<previewRoute)))objects.push_back({{canvas.x+float(v[5])*canvas.w,canvas.y+float(v[6])*canvas.h,float(v[7])*canvas.w,float(v[8])*canvas.h},2,source.id});}
     auto mirrors=toolscreen::mirrors();auto debug=toolscreen::debugState();
-    for(size_t i=0;i<mirrors.size();++i){auto routed=toolscreen::mirrorForOutput(mirrors[i],previewRoute);auto& v=routed.values;if(v[0]<.5||!(int(v[14])&(1<<int(state[0])))||!(int(v[32])&(1<<previewRoute)))continue;bool available=true;if(int(v[33])==1)available=!debug.counter.empty();if(int(v[33])==2)available=!debug.path.empty();if(int(v[33])==3){toolscreen::ProfileRow row;available=toolscreen::maplessRow(debug,row,v[34]>.5);}if(!available)continue;auto extent=toolscreen::runtimeMirrorExtent(routed,ImVec2(canvas.w,canvas.h),debug);double w=extent.x/canvas.w,h=extent.y/canvas.h;if(v[31]>0){w=std::min(1.0,(v[20]>.5?std::clamp(v[23],1.0,double(view[0])):v[3]*view[0])*v[31]/displayWidth);h=std::min(1.0,(v[20]>.5?std::clamp(v[24],1.0,double(view[1])):v[4]*view[1])*v[31]/displayHeight);}auto position=toolscreen::runtimeMirrorPosition(v,ImVec2(canvas.w,canvas.h),extent);objects.push_back({{canvas.x+position.x,canvas.y+position.y,float(w)*canvas.w,float(h)*canvas.h},1,int(i)});}
+    for(size_t i=0;i<mirrors.size();++i){auto routed=toolscreen::mirrorForOutput(mirrors[i],previewRoute);auto& v=routed.values;if(v[0]<.5||!(int(v[14])&(1<<int(state[0])))||!(int(v[32])&(1<<previewRoute)))continue;bool available=true;if(int(v[33])==1)available=!debug.counter.empty();if(int(v[33])==2)available=!debug.path.empty();if(!available)continue;auto extent=toolscreen::runtimeMirrorExtent(routed,ImVec2(canvas.w,canvas.h),debug);if(extent.x<=0||extent.y<=0)continue;double w=extent.x/canvas.w,h=extent.y/canvas.h;if(v[31]>0){w=std::min(1.0,(v[20]>.5?std::clamp(v[23],1.0,double(view[0])):v[3]*view[0])*v[31]/displayWidth);h=std::min(1.0,(v[20]>.5?std::clamp(v[24],1.0,double(view[1])):v[4]*view[1])*v[31]/displayHeight);}auto position=toolscreen::runtimeMirrorPosition(v,ImVec2(canvas.w,canvas.h),extent);objects.push_back({{canvas.x+position.x,canvas.y+position.y,float(w)*canvas.w,float(h)*canvas.h},1,int(i)});}
     ImGui::InvisibleButton("composition",ImVec2(frame.w,frame.h),ImGuiButtonFlags_MouseButtonLeft);rememberBounds(400);
     canvasNavigationFocus=ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);bool hovered=ImGui::IsItemHovered();auto& io=ImGui::GetIO();auto mouse=io.MousePos;const CanvasObject* hit=nullptr;int handle=0;
     if(hovered&&canvasEditable){
@@ -519,24 +526,25 @@ void sourceEffects(const toolscreen::SourceValues& values,int kind,int id){
 }
 
 void overlayAppearance(int index,const toolscreen::Mirror& mirror,int route){
-    using namespace toolscreen;auto& style=mirror.style;int type=int(mirror.values[33]);auto set=[&](int field,double value){editOverlayStyle(index,route,field,value);};
+    using namespace toolscreen;auto& style=mirror.style;int type=int(mirror.values[33]);bool spike=type==3;auto set=[&](int field,double value){editOverlayStyle(index,route,field,value);};
     auto toggle=[&](const char* label,int field){bool value=style[field]>.5;if(switchRow(label,value))set(field,value?1:0);};
     auto slider=[&](const char* label,int field,float minimum,float maximum,const char* format){float value=float(style[field]);ImGui::TextColored(muted,"%s",label);ImGui::SetNextItemWidth(-1);ImGui::PushID(field);if(numberField("##style",&value,.05f,minimum,maximum,format,ImGuiSliderFlags_AlwaysClamp))set(field,value);ImGui::PopID();};
     section("Style");float half=(ImGui::GetContentRegionAvail().x-6*scale)*.5f;
-    for(int preset=0;preset<2;++preset){if(preset)ImGui::SameLine(0,6*scale);if(button(type==2?(preset?"Pixel":"Smooth"):(preset?"Clean":"Vanilla"),ImVec2(half,30*scale))){auto next=defaultOverlayStyle(type);if(type==2){if(preset)next[FontFace]=3;}else if(preset){next[FontFace]=0;next[CornerRadius]=6;next[TextOutline]=0;}beginEdit();for(int field=0;field<OverlayPropertyCount;++field)set(field,next[field]);editMirrorValue(index,36,type==2?1.0:preset?.9:.94);editMirrorValue(index,15,0);endEdit();}}
+    for(int preset=0;preset<2;++preset){if(preset)ImGui::SameLine(0,6*scale);if(button((type==2)?(preset?"Pixel":"Smooth"):(preset?"Clean":"Vanilla"),ImVec2(half,30*scale))){auto next=defaultOverlayStyle(type);if(type==2){if(preset)next[FontFace]=3;}else if(preset){next[FontFace]=0;next[CornerRadius]=6;next[TextOutline]=0;}beginEdit();for(int field=0;field<OverlayPropertyCount;++field)set(field,next[field]);editMirrorValue(index,36,type==2?1.0:preset?.9:.94);editMirrorValue(index,15,0);endEdit();}}
     int font=int(style[FontFace]);const char* fonts[]={"Interface","Monospace","Semibold","Pixel"};ImGui::SetNextItemWidth(-1);if(ImGui::Combo("##font",&font,fonts,4))set(FontFace,font);
     float textScale=float(mirror.values[35]);ImGui::TextColored(muted,"Text size");ImGui::SetNextItemWidth(-1);if(numberField("##text-scale",&textScale,.01f,.5f,2.5f,"%.2f ×",ImGuiSliderFlags_AlwaysClamp))editMirrorValue(index,35,textScale);
     float opacity=float(mirror.values[36]);ImGui::TextColored(muted,"Background");ImGui::SetNextItemWidth(-1);if(rangeField("##panel-opacity",&opacity,0,1,"%.2f"))editMirrorValue(index,36,opacity);
     if(type==2){toggle("Pie chart",ShowBars);if(style[ShowBars]>.5){float chartScale=mirror.values[39]>0?float(mirror.values[39]):1;ImGui::TextColored(muted,"Chart size");ImGui::SetNextItemWidth(-1);if(rangeField("##chart-size",&chartScale,.65f,1.6f,"%.2f ×"))editMirrorValue(index,39,chartScale);}int rows=int(mirror.values[38]);ImGui::TextColored(muted,"Visible rows");ImGui::SetNextItemWidth(-1);if(integerField("##visible-rows",&rows,0,32,rows==0?"All":"%d"))editMirrorValue(index,38,rows);}
-    if(disclosure("Content")){toggle("Title",ShowTitle);if(type==1){toggle("Labels",ShowDetails);toggle("Rendered",ShowLocal);toggle("Total",ShowGlobal);toggle("Meter",ShowBars);}else if(type==2){toggle("Path",ShowPath);toggle("Column labels",ShowDetails);toggle("Parent values",ShowLocal);toggle("Frame values",ShowGlobal);toggle("Row numbers",ShowIndices);toggle("Back hint",ShowFooter);}else if(type==3){toggle("Section label",ShowDetails);toggle("Parent value",ShowLocal);toggle("Frame value",ShowGlobal);toggle("Meter",ShowBars);}if(type>=2){int value=int(style[Decimals]);ImGui::TextColored(muted,"Decimal places");ImGui::SetNextItemWidth(-1);if(integerField("##decimals",&value,0,2))set(Decimals,value);}}
-    if(disclosure("Typography")){if(type!=2){int alignment=int(style[TextAlignment]);const char* labels[]={"Left","Center","Right"};ImGui::SetNextItemWidth(-1);if(ImGui::Combo("##alignment",&alignment,labels,3))set(TextAlignment,alignment);slider("Value size",ValueScale,.5f,3,"%.2f ×");}slider("Title size",TitleScale,.5f,3,"%.2f ×");if(type==2)slider("Row spacing",RowHeight,18,64,"%.0f px");toggle("Text shadow",TextOutline);}
-    if(disclosure("Colors and border")){for(int group=0;group<3;++group){int first=group*3;float color[]={float(style[first]),float(style[first+1]),float(style[first+2])};const char* labels[]={"Text","Secondary","Background"};if(ImGui::ColorEdit3(labels[group],color,ImGuiColorEditFlags_NoInputs))for(int i=0;i<3;++i)set(first+i,color[i]);}slider("Padding",Padding,0,40,"%.0f px");slider("Corners",CornerRadius,0,30,"%.0f px");float border=float(mirror.values[15]);ImGui::SetNextItemWidth(-1);if(numberField("##panel-border",&border,.1f,0,20,"Border %.1f px",ImGuiSliderFlags_AlwaysClamp))editMirrorValue(index,15,border);float color[]={float(mirror.values[16]),float(mirror.values[17]),float(mirror.values[18]),float(mirror.values[19])};if(ImGui::ColorEdit4("Border",color,ImGuiColorEditFlags_NoInputs))for(int i=0;i<4;++i)editMirrorValue(index,16+i,color[i]);}
+    if(spike){float chartScale=mirror.values[39]>0?float(mirror.values[39]):1;ImGui::TextColored(muted,"Pie size");ImGui::SetNextItemWidth(-1);if(rangeField("##spike-size",&chartScale,.65f,1.6f,"%.2f ×"))editMirrorValue(index,39,chartScale);}
+    if(!spike&&disclosure("Content")){toggle("Title",ShowTitle);if(type==1){toggle("Labels",ShowDetails);toggle("Rendered",ShowLocal);toggle("Total",ShowGlobal);toggle("Meter",ShowBars);}else if(type==2){toggle("Path",ShowPath);toggle("Column labels",ShowDetails);toggle("Parent values",ShowLocal);toggle("Frame values",ShowGlobal);toggle("Row numbers",ShowIndices);toggle("Back hint",ShowFooter);}if(type==2){int value=int(style[Decimals]);ImGui::TextColored(muted,"Decimal places");ImGui::SetNextItemWidth(-1);if(integerField("##decimals",&value,0,2))set(Decimals,value);}}
+    if(disclosure("Typography")){if(type!=2&&!spike){int alignment=int(style[TextAlignment]);const char* labels[]={"Left","Center","Right"};ImGui::SetNextItemWidth(-1);if(ImGui::Combo("##alignment",&alignment,labels,3))set(TextAlignment,alignment);}if(type!=2)slider("Value size",ValueScale,.5f,3,"%.2f ×");if(!spike)slider("Title size",TitleScale,.5f,3,"%.2f ×");if(type==2)slider("Row spacing",RowHeight,18,64,"%.0f px");toggle("Text shadow",TextOutline);}
+    if(disclosure("Colors and border")){for(int group=spike?2:0;group<3;++group){int first=group*3;float color[]={float(style[first]),float(style[first+1]),float(style[first+2])};const char* labels[]={"Text","Secondary","Background"};if(ImGui::ColorEdit3(labels[group],color,ImGuiColorEditFlags_NoInputs))for(int i=0;i<3;++i)set(first+i,color[i]);}slider("Padding",Padding,0,40,"%.0f px");slider("Corners",CornerRadius,0,30,"%.0f px");float border=float(mirror.values[15]);ImGui::SetNextItemWidth(-1);if(numberField("##panel-border",&border,.1f,0,20,"Border %.1f px",ImGuiSliderFlags_AlwaysClamp))editMirrorValue(index,15,border);float color[]={float(mirror.values[16]),float(mirror.values[17]),float(mirror.values[18]),float(mirror.values[19])};if(ImGui::ColorEdit4("Border",color,ImGuiColorEditFlags_NoInputs))for(int i=0;i<4;++i)editMirrorValue(index,16+i,color[i]);}
 }
 
 void mirrorInspector(){
     auto list=toolscreen::mirrors();int selected=toolscreen::selectedMirror();if(selected<0||selected>=int(list.size())){layoutTarget=LayoutTarget::Game;return;}auto item=toolscreen::mirrorForOutput(list[size_t(selected)],previewRoute);int route=mirrorOutputRoute(selected);heading("Overlay");char name[128];std::snprintf(name,sizeof(name),"%s",item.name.c_str());ImGui::SetNextItemWidth(-1);if(ImGui::InputText("##mirror-name",name,sizeof(name)))toolscreen::renameMirror(selected,name);rememberBounds(21);bool enabled=item.values[0]>.5;if(switchRow("Enabled",enabled))editMirrorValue(selected,0,enabled?1:0);rememberBounds(20);
 
-    auto debug=toolscreen::debugState();int type=int(item.values[33]);if(type==1&&debug.counter.empty())ImGui::TextDisabled("F3 counter unavailable");if(type==2&&debug.path.empty())ImGui::TextWrapped("Open the profiler to show this layer");if(type==3)ImGui::TextWrapped("Uses the selected profiler section");
+    auto debug=toolscreen::debugState();int type=int(item.values[33]);if(type==1&&debug.counter.empty())ImGui::TextDisabled("F3 counter unavailable");if(type==2&&debug.path.empty())ImGui::TextWrapped("Open the profiler to show this layer");if(type==3)ImGui::TextWrapped("Orange shows block entities. Green shows unspecified. Both use the selected section.");
     overlayAppearance(selected,item,route);
     auto positionValues=item.values;bool autoWidth=item.style[toolscreen::AutoWidth]>.5,autoHeight=item.values[37]>.5;if(disclosure("Position and size")){if(switchRow("Auto width",autoWidth))toolscreen::editOverlayStyle(selected,route,toolscreen::AutoWidth,autoWidth?1:0);if(switchRow("Auto height",autoHeight))editMirrorValue(selected,37,autoHeight?1:0);auto extent=toolscreen::runtimeMirrorExtent(item,ImVec2(float(displayWidth),float(displayHeight)),debug);auto position=toolscreen::runtimeMirrorPosition(item.values,ImVec2(float(displayWidth),float(displayHeight)),extent);positionValues[5]=position.x/displayWidth;positionValues[6]=position.y/displayHeight;if(autoWidth)positionValues[7]=extent.x/displayWidth;if(autoHeight)positionValues[8]=extent.y/displayHeight;rectangleFields("##mirror-position",positionValues,5,0,selected,displayWidth,displayHeight);}
     float opacity=float(item.values[9]);ImGui::TextColored(muted,"Opacity");ImGui::SetNextItemWidth(-1);if(numberField("##opacity",&opacity,.01f,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp))editMirrorValue(selected,9,opacity);
@@ -551,33 +559,75 @@ void layerMenu(){
 }
 
 void imageInspector(){
-    auto sources=toolscreen::images();auto found=std::find_if(sources.begin(),sources.end(),[](auto& source){return source.id==selectedImage;});if(found==sources.end()){layoutTarget=LayoutTarget::Game;return;}auto& source=*found;heading(source.path.starts_with("browser:")?"Browser":source.path.starts_with("window:")?"Window":"Image");char name[160];std::snprintf(name,sizeof(name),"%s",source.name.c_str());ImGui::SetNextItemWidth(-1);if(ImGui::InputText("##source-name",name,sizeof(name)))toolscreen::renameImage(source.id,name);tooltip(source.path.c_str());auto foundStatus=assetStatuses.find(source.id);if(foundStatus!=assetStatuses.end()&&!foundStatus->second.error.empty())ImGui::TextWrapped("%s",foundStatus->second.error.c_str());bool enabled=source.values[0]>.5;if(switchRow("Enabled",enabled))toolscreen::editImage(source.id,0,enabled?1:0);section("Position");rectangleFields("##source-position",source.values,5,1,source.id,displayWidth,displayHeight);if(disclosure("Crop"))rectangleFields("##source-crop",source.values,1,1,source.id,std::max(source.width,1),std::max(source.height,1));sourceEffects(source.values,1,source.id);if(disclosure("Manage")){if(button("Duplicate",ImVec2(-1,30*scale))){toolscreen::beginEdit();int added=toolscreen::addImage(source.path);for(int i=0;i<40;++i)toolscreen::editImage(added,i,source.values[i]);toolscreen::renameImage(added,source.name+" copy");selectedImage=added;toolscreen::endEdit();}if(button("Remove",ImVec2(-1,30*scale))){toolscreen::removeImage(source.id);layoutTarget=LayoutTarget::Game;}}
+    auto sources=toolscreen::images();auto found=std::find_if(sources.begin(),sources.end(),[](auto& source){return source.id==selectedImage;});if(found==sources.end()){layoutTarget=LayoutTarget::Game;return;}auto& source=*found;heading(source.path.starts_with("browser:")?"Browser":source.path.starts_with("window:")?"Window":"Image");char name[160];std::snprintf(name,sizeof(name),"%s",source.name.c_str());ImGui::SetNextItemWidth(-1);if(ImGui::InputText("##source-name",name,sizeof(name)))toolscreen::renameImage(source.id,name);tooltip(source.path.c_str());auto foundStatus=assetStatuses.find(source.id);if(foundStatus!=assetStatuses.end()&&!foundStatus->second.error.empty())ImGui::TextWrapped("%s",foundStatus->second.error.c_str());if(source.path=="window:ninjabrain"&&!toolscreen::captureAccess()&&button("Allow window capture"))toolscreen::requestCaptureAccess();bool enabled=source.values[0]>.5;if(switchRow("Enabled",enabled))toolscreen::editImage(source.id,0,enabled?1:0);section("Position");rectangleFields("##source-position",source.values,5,1,source.id,displayWidth,displayHeight);if(disclosure("Crop"))rectangleFields("##source-crop",source.values,1,1,source.id,std::max(source.width,1),std::max(source.height,1));sourceEffects(source.values,1,source.id);if(disclosure("Manage")){if(button("Duplicate",ImVec2(-1,30*scale))){toolscreen::beginEdit();int added=toolscreen::addImage(source.path);for(int i=0;i<40;++i)toolscreen::editImage(added,i,source.values[i]);toolscreen::renameImage(added,source.name+" copy");selectedImage=added;toolscreen::endEdit();}if(button("Remove",ImVec2(-1,30*scale))){toolscreen::removeImage(source.id);layoutTarget=LayoutTarget::Game;}}
 }
 
-std::string keyName(int code,int mods){
-    std::string name;if(mods&2)name+="Ctrl + ";if(mods&1)name+="Shift + ";if(mods&4)name+="Alt + ";if(mods&8)name+="Cmd + ";
-    if(code>=1073741882&&code<=1073741893)name+="F"+std::to_string(code-1073741881);
-    else if(code==32)name+="Space";
-    else if(code>31&&code<127)name+=char(code>='a'&&code<='z'?code-32:code);
-    else if(code==9)name+="Tab";
-    else if(code==13)name+="Enter";
-    else if(code==8)name+="Backspace";
-    else if(code==1073742049)name+="Left Shift";
-    else if(code==1073742048)name+="Left Ctrl";
-    else if(code==1073742050)name+="Left Alt";
-    else if(code==0)name+="Unbound";else name+="Key "+std::to_string(code);
-    return name;
+void startRebind(RebindStep step,toolscreen::KeyRemap row={}){
+    rebindCapture={step,row.sourceScan,0,row,{}};
+    bindingMode=-1;
+    bindingCollected.clear();
+    bindingPressed.clear();
 }
 
-void keyboardRemaps(){
-    settingToggle("Enable remapping",112);auto mappings=toolscreen::remaps();
-    for(auto& mapping:mappings){ImGui::PushID(mapping.sourceScan);float left=ImGui::GetCursorPosX(),width=ImGui::GetContentRegionAvail().x;ImGui::AlignTextToFramePadding();std::string label=keyName(mapping.sourceKey,0)+" → "+keyName(mapping.targetKey,0);fittedText(label.c_str(),width-38*scale,bright);ImGui::SameLine(left+width-30*scale);if(iconButton("Remove remap",3))toolscreen::clearRemap(mapping.sourceScan);ImGui::PopID();}
-    if(bindingRemapScan==-1){if(button("Add remap")){bindingRemapScan=-2;bindingMode=-1;}}
-    else{ImGui::TextWrapped("%s",bindingRemapScan==-2?"Press the original key":"Press the replacement key");if(button("Cancel"))bindingRemapScan=-1;}
+void rebindingPage(){
+    heading("Rebinding");
+    settingToggle("Enable gameplay rebinds",112);
+    const char* modifiers[]={"None","Shift","Ctrl","Alt",
+#if defined(__APPLE__)
+        "Command"
+#elif defined(_WIN32)
+        "Windows"
+#else
+        "Super"
+#endif
+    };
+    int modifier=int(toolscreen::snapshot()[toolscreen::rebindModifierSetting]);
+    ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Hold modifier");ImGui::SameLine(0,12*scale);
+    ImGui::SetNextItemWidth(std::min(160*scale,ImGui::GetContentRegionAvail().x));
+    if(ImGui::Combo("##rebind-modifier",&modifier,modifiers,5))toolscreen::set(toolscreen::rebindModifierSetting,modifier);
+    rememberBounds(730);
+    int delay=int(toolscreen::snapshot()[toolscreen::rebindRepeatDelaySetting]);
+    ImGui::AlignTextToFramePadding();ImGui::TextUnformatted("Minimum repeat delay (ms)");ImGui::SameLine(0,12*scale);
+    ImGui::SetNextItemWidth(std::min(100*scale,ImGui::GetContentRegionAvail().x));
+    if(integerField("##rebind-repeat",&delay,0,2000))toolscreen::set(toolscreen::rebindRepeatDelaySetting,delay);
+    tooltip("0 uses system timing. Higher values space out repeats from a held rebound key.");
+    ImGui::Spacing();ImGui::Separator();ImGui::Spacing();
+    auto rows=toolscreen::remaps();
+    if(rebindCapture.active()){
+        ImGui::TextWrapped("%s",rebindCapture.step==RebindStep::Source?"Press and release the physical key.":"Press and release the game key.");
+        if(!rebindCapture.error.empty())ImGui::TextColored(copper,"%s",rebindCapture.error.c_str());
+        if(smallButton("Cancel"))rebindCapture={};
+    }else{
+        ImGui::BeginDisabled(rows.size()>=128);
+        if(button("Add binding"))startRebind(RebindStep::Source);
+        rememberBounds(731);ImGui::EndDisabled();
+    }
+    ImGui::Spacing();
+    if(rows.empty()){ImGui::TextDisabled("No gameplay bindings");return;}
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(5*scale,5*scale));
+    if(ImGui::BeginTable("rebind-list",3,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoPadOuterX)){
+        ImGui::TableSetupColumn("Physical key");ImGui::TableSetupColumn("Game key");
+        ImGui::TableSetupColumn("Remove",ImGuiTableColumnFlags_WidthFixed,32*scale);
+        ImGui::TableNextRow();nextColumn();ImGui::TextColored(muted,"Physical key");nextColumn();ImGui::TextColored(muted,"Game key");
+        for(const auto& row:rows){
+            ImGui::PushID(row.sourceScan);
+            ImGui::TableNextRow();nextColumn();
+            if(button(toolscreen::scanName(row.sourceScan).c_str(),ImVec2(-1,30*scale)))startRebind(RebindStep::Source,row);
+            rememberBounds(9400+row.sourceScan);
+            nextColumn();
+            if(button(toolscreen::scanName(row.targetScan).c_str(),ImVec2(-1,30*scale)))startRebind(RebindStep::Output,row);
+            rememberBounds(10000+row.sourceScan);
+            nextColumn();
+            if(iconButton("Remove binding",3)){toolscreen::clearRemap(row.sourceScan);rebindCapture={};}
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
 }
 
 void sensitivityPanel(){
-    heading("Mouse");sensitivityControl("Normal",39);settingToggle("Boat Eye godsens",145);tooltip("Use godsens for vanilla camera turns, preserve the normal turn rate, and slow EyeZoom with whole mouse counts. Cinematic smoothing is bypassed while enabled.");ImGui::TextDisabled("Ninjabrain sensitivity: 0.02291165");
+    heading("Mouse");settingToggle("Keep cursor position in Macscreen",toolscreen::preserveMenuCursorSetting);tooltip("Restore the last free cursor position when opening the Macscreen menu.");sensitivityControl("Normal",39);settingToggle("Boat Eye godsens",145);tooltip("Use godsens for vanilla camera turns, preserve the normal turn rate, and slow EyeZoom with whole mouse counts. Cinematic smoothing is bypassed while enabled.");ImGui::TextDisabled("Ninjabrain sensitivity: 0.02291165");
 }
 
 void bindingTable(){
@@ -599,7 +649,7 @@ void bindingTable(){
         ImGui::PushStyleColor(ImGuiCol_Button,listening?toolscreen::ui::rgba(0x45413d):toolscreen::ui::rgba(0x282b30));
         if(button(label.c_str(),ImVec2(width,30*scale))){
             if(listening){bindingMode=-1;bindingCollected.clear();bindingPressed.clear();}
-            else{bindingMode=action;bindingCollected.clear();bindingPressed.clear();bindingRemapScan=-1;}
+            else{bindingMode=action;bindingCollected.clear();bindingPressed.clear();rebindCapture={};}
         }
         ImGui::PopStyleColor();rememberBounds(200+action);
         if(ImGui::IsItemClicked(1))toolscreen::bindKeys(action,{});
@@ -616,7 +666,7 @@ void bindings(){
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(10*scale,wide?0:8*scale));
     if(ImGui::BeginTable("controls",wide?2:1,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
         if(wide){ImGui::TableSetupColumn("Mouse",ImGuiTableColumnFlags_WidthStretch,1);ImGui::TableSetupColumn("Keyboard",ImGuiTableColumnFlags_WidthStretch,1.5f);}nextColumn();
-        beginPanel("mouse-settings",ImVec2(0,0),!wide);sensitivityPanel();ImGui::Separator();settingToggle("Gameplay controls",128);tooltip("Shortcuts are inactive in chat and menus.");if(disclosure("Key remapping"))keyboardRemaps();endPanel();nextColumn();
+        beginPanel("mouse-settings",ImVec2(0,0),!wide);sensitivityPanel();ImGui::Separator();settingToggle("Gameplay controls",128);tooltip("Resize shortcuts pause while you type.");endPanel();nextColumn();
         beginPanel("keyboard-settings",ImVec2(0,0),!wide);bindingTable();endPanel();ImGui::EndTable();
     }
     ImGui::PopStyleVar();
@@ -634,14 +684,47 @@ void connectionBadge(const char* label,bool healthy){
     auto point=ImGui::GetCursorScreenPos();auto tint=healthy?accent:muted;ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(point.x+3*scale,point.y+9*scale),3*scale,color(tint));ImGui::Dummy(ImVec2(10*scale,18*scale));ImGui::SameLine();ImGui::TextColored(tint,"%s",label);
 }
 
-void ninjabrainSettings(){
-    auto data=toolscreen::ninjaState();bool wide=ImGui::GetContentRegionAvail().x>650*scale;
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(12*scale,wide?0:8*scale));
-    if(ImGui::BeginTable("ninja-settings",wide?2:1,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
-        if(wide){ImGui::TableSetupColumn("Connection",ImGuiTableColumnFlags_WidthStretch,.85f);ImGui::TableSetupColumn("Predictions",ImGuiTableColumnFlags_WidthStretch,1.35f);}nextColumn();beginPanel("ninja-connection",ImVec2(0,0),!wide);heading("Connection");settingToggle("Enabled",134);connectionBadge(data.connected?"Connected":"Offline",data.connected);tooltip(data.status.c_str());char url[1024];std::snprintf(url,sizeof(url),"%s",toolscreen::option("ninja_url").c_str());ImGui::TextColored(muted,"API address");ImGui::SetNextItemWidth(-1);if(ImGui::InputText("##ninja-url",url,sizeof(url)))toolscreen::setOption("ninja_url",url);if(!data.version.empty())ImGui::TextDisabled("Version %s",data.version.c_str());
-        endPanel();nextColumn();beginPanel("ninja-predictions",ImVec2(0,0),!wide);heading("Predictions");if(!data.connected||data.predictions.empty())ImGui::TextWrapped("No predictions");for(size_t i=0;i<data.predictions.size();++i){auto& prediction=data.predictions[i];ImGui::PushID(int(i));ImGui::PushFont(headingFont);ImGui::TextWrapped("%.0f, %.0f",prediction.x,prediction.z);ImGui::PopFont();ImGui::TextColored(muted,"%.1f%%",prediction.certainty*100);ImGui::SameLine();if(smallButton("Copy")){char coordinates[96];std::snprintf(coordinates,sizeof(coordinates),"%.0f %.0f",prediction.x,prediction.z);ImGui::SetClipboardText(coordinates);status="Copied";}ImGui::TextDisabled("%.0f blocks",prediction.distance);ImGui::Spacing();ImGui::PopID();}if(disclosure("Measurements")){if(data.eyes.empty())ImGui::TextDisabled("No measurements");for(auto& eye:data.eyes){ImGui::Text("Yaw %.8f°",eye.angle);ImGui::TextDisabled("Correction %+.6f",eye.correction);ImGui::TextDisabled("Error %.6f",eye.error);}if(!data.boatState.empty())ImGui::TextWrapped("Boat: %s",data.boatState.c_str());}if(data.blind){section("Blind travel");ImGui::TextWrapped("%.1f%% within %.0f blocks",data.blindChance*100,data.blindThreshold);}if(data.divine){section("Divine travel");ImGui::TextWrapped("%s",data.divineSafe.c_str());}for(auto& message:data.messages)ImGui::TextWrapped("%s",message.second.c_str());endPanel();ImGui::EndTable();
+void selectBotWindow(){
+    for(const auto& source:toolscreen::images())if(source.path=="window:ninjabrain"){
+        selectedImage=source.id;
+        if(source.values[0]<.5)toolscreen::editImage(selectedImage,0,1);
+        layoutTarget=LayoutTarget::Source;
+        return;
     }
-    ImGui::PopStyleVar();
+    selectedImage=toolscreen::addImage("window:ninjabrain");
+    if(selectedImage>=0)layoutTarget=LayoutTarget::Source;
+    else status="The layout already has 32 sources";
+}
+void ninjabrainSettings(){
+    auto sources=toolscreen::images();
+    auto mirror=std::find_if(sources.begin(),sources.end(),[](const auto& source){return source.path=="window:ninjabrain";});
+    heading("Bot window");
+    bool enabled=mirror!=sources.end()&&mirror->values[0]>.5;
+    if(switchRow("Mirror in game",enabled)){
+        if(enabled)selectBotWindow();
+        else if(mirror!=sources.end())toolscreen::editImage(mirror->id,0,0);
+        return;
+    }
+    if(!enabled)return;
+    auto capture=assetStatuses.find(mirror->id);
+    int mode=int(toolscreen::snapshot()[0]);
+    if(!(int(mirror->values[14])&(1<<mode))){
+        ImGui::TextDisabled("Hidden in this resizing mode");
+        if(button("Show in this mode"))toolscreen::editImage(mirror->id,14,int(mirror->values[14])|(1<<mode));
+    }else if(!toolscreen::captureAccess()){
+        ImGui::TextWrapped("Allow window capture to show the bot in game.");
+        if(button("Allow window capture"))toolscreen::requestCaptureAccess();
+    }else if(capture!=assetStatuses.end()&&!capture->second.error.empty()){
+        ImGui::TextWrapped("%s",capture->second.error.c_str());
+    }else if(capture!=assetStatuses.end()&&capture->second.width>0&&capture->second.height>0){
+        connectionBadge("Receiving window",true);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d × %d",capture->second.width,capture->second.height);
+    }else{
+        ImGui::TextWrapped("Waiting for the first frame. Open or restore the Ninjabrain Bot window.");
+    }
+    ImGui::Spacing();
+    if(button("Position and crop")){selectBotWindow();selectedPage=0;}
 }
 
 bool modeRow(const char* label,bool selected){
@@ -677,7 +760,7 @@ void selectOverlay(int type){auto list=toolscreen::mirrors();for(size_t i=0;i<li
 void addLayerMenu(){
     bool browser=false,window=false;if(iconButton("Add layer",4))ImGui::OpenPopup("add-layer");rememberBounds(9200);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(18*scale,16*scale));ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(0,5*scale));
-    if(beginPopup("add-layer",0,256*scale,320*scale)){auto item=[&](const char* label,int id){bool selected=selectable(label,false,0,ImVec2(ImGui::GetContentRegionAvail().x,40*scale));rememberBounds(id);return selected;};const char* names[]={"E-counter","Profiler","Mapless"};for(int i=0;i<3;++i)if(item(names[i],9201+i)){toolscreen::addMirror(names[i],i+1);layoutTarget=LayoutTarget::Mirror;}ImGui::Spacing();ImGui::Separator();ImGui::Spacing();if(item("Image",9204)){selectNextImage=true;toolscreen::openImagePicker();}browser=item("Browser",9205);if(item("Window",9206)){toolscreen::refreshWindows();window=true;}endPopup();}
+    if(beginPopup("add-layer",0,256*scale,320*scale)){auto item=[&](const char* label,int id){bool selected=selectable(label,false,0,ImVec2(ImGui::GetContentRegionAvail().x,40*scale));rememberBounds(id);return selected;};const char* names[]={"E-counter","Profiler","Mapless"};for(int i=0;i<3;++i)if(item(names[i],9201+i)){toolscreen::addMirror(names[i],i+1);layoutTarget=LayoutTarget::Mirror;}if(item("Ninjabrain window",9208))selectBotWindow();ImGui::Spacing();ImGui::Separator();ImGui::Spacing();if(item("Image",9204)){selectNextImage=true;toolscreen::openImagePicker();}browser=item("Browser",9205);if(item("Window",9206)){toolscreen::refreshWindows();window=true;}endPopup();}
     ImGui::PopStyleVar(2);
     if(browser)ImGui::OpenPopup("browser-source");if(window)ImGui::OpenPopup("window-source");
     if(beginPopup("browser-source")){static char url[2048]="https://";ImGui::TextUnformatted("Browser URL");ImGui::SetNextItemWidth(std::min(360*scale,float(displayWidth)-80));ImGui::InputText("##url",url,sizeof(url));
@@ -715,24 +798,24 @@ bool flushSettings(){
 }
 
 void autosave(){
-    double now=ImGui::GetTime();uint64_t current=toolscreen::revision();if(current!=lastEditRevision){lastEditRevision=current;nextAutosave=now+.45;}if(toolscreen::dirty()&&toolscreen::canSave()&&now>=nextAutosave&&!ImGui::IsAnyItemActive()&&!drag.active&&bindingMode<0&&bindingRemapScan==-1){flushSettings();nextAutosave=now+2;}
+    double now=ImGui::GetTime();uint64_t current=toolscreen::revision();if(current!=lastEditRevision){lastEditRevision=current;nextAutosave=now+.45;}if(toolscreen::dirty()&&toolscreen::canSave()&&now>=nextAutosave&&!ImGui::IsAnyItemActive()&&!drag.active&&bindingMode<0&&!rebindCapture.active()){flushSettings();nextAutosave=now+2;}
 }
 
 void windowSizeFields(){
-    if(!disclosure("Window size"))return;auto window=ImGui::FindWindowByName("Macless");if(!window)return;
+    if(!disclosure("Window size"))return;auto window=ImGui::FindWindowByName("Macscreen");if(!window)return;
     float inset=windowInset();double width=window->Size.x,height=window->Size.y;double maximumWidth=displayWidth-2*inset,maximumHeight=displayHeight-2*inset;
     ImGui::TextColored(muted,"Width");ImGui::SetNextItemWidth(-1);if(numericInput("##window-width",width,std::min(720.0*scale,maximumWidth),maximumWidth,"%.0f")){pendingWindowSize=ImVec2(float(width),window->Size.y);pendingWindowResize=true;}rememberBounds(9001);
     ImGui::TextColored(muted,"Height");ImGui::SetNextItemWidth(-1);if(numericInput("##window-height",height,std::min(420.0*scale,maximumHeight),maximumHeight,"%.0f")){pendingWindowSize=ImVec2(window->Size.x,float(height));pendingWindowResize=true;}rememberBounds(9002);
 }
 
 void settingsPopup(const std::string& backend,const std::string& error){
-    if(settingsRequested){ImGui::OpenPopup("settings");settingsRequested=false;}ImGui::SetNextWindowPos(ImVec2(displayWidth*.5f,displayHeight*.5f),ImGuiCond_Appearing,ImVec2(.5f,.5f));if(beginPopup("settings",0,280*scale,340*scale)){heading("Settings");if(displayWidth<600*scale){ImGui::BeginDisabled(!toolscreen::canUndo());if(button("Undo"))toolscreen::undo();ImGui::EndDisabled();ImGui::SameLine();ImGui::BeginDisabled(!toolscreen::canRedo());if(button("Redo"))toolscreen::redo();ImGui::EndDisabled();}interfaceScale();windowSizeFields();if(button("Center window",ImVec2(-1,30*scale))){auto window=ImGui::FindWindowByName("Macless");if(window){pendingWindowPosition=ImVec2((displayWidth-window->Size.x)*.5f,(displayHeight-window->Size.y)*.5f);pendingWindowMove=true;}ImGui::CloseCurrentPopup();}if(disclosure("Diagnostics"))diagnostics(backend,error);if(saveFailed){ImGui::TextWrapped("Could not save settings");if(button("Retry save"))flushSettings();}ImGui::Spacing();if(button("Reset settings",ImVec2(-1,30*scale)))ImGui::OpenPopup("reset");if(beginPopup("reset")){ImGui::TextUnformatted("Reset all settings?");if(button("Reset")){toolscreen::reset();layoutTarget=LayoutTarget::Game;ImGui::ClosePopupToLevel(0,true);}ImGui::SameLine();if(button("Cancel"))ImGui::CloseCurrentPopup();endPopup();}endPopup();}
+    if(settingsRequested){ImGui::OpenPopup("settings");settingsRequested=false;}ImGui::SetNextWindowPos(ImVec2(displayWidth*.5f,displayHeight*.5f),ImGuiCond_Appearing,ImVec2(.5f,.5f));if(beginPopup("settings",0,280*scale,340*scale)){heading("Settings");if(displayWidth<600*scale){ImGui::BeginDisabled(!toolscreen::canUndo());if(button("Undo"))toolscreen::undo();ImGui::EndDisabled();ImGui::SameLine();ImGui::BeginDisabled(!toolscreen::canRedo());if(button("Redo"))toolscreen::redo();ImGui::EndDisabled();}interfaceScale();windowSizeFields();if(button("Center window",ImVec2(-1,30*scale))){auto window=ImGui::FindWindowByName("Macscreen");if(window){pendingWindowPosition=ImVec2((displayWidth-window->Size.x)*.5f,(displayHeight-window->Size.y)*.5f);pendingWindowMove=true;}ImGui::CloseCurrentPopup();}if(disclosure("Diagnostics"))diagnostics(backend,error);if(saveFailed){ImGui::TextWrapped("Could not save settings");if(button("Retry save"))flushSettings();}ImGui::Spacing();if(button("Reset settings",ImVec2(-1,30*scale)))ImGui::OpenPopup("reset");if(beginPopup("reset")){ImGui::TextUnformatted("Reset all settings?");if(button("Reset")){toolscreen::reset();layoutTarget=LayoutTarget::Game;ImGui::ClosePopupToLevel(0,true);}ImGui::SameLine();if(button("Cancel"))ImGui::CloseCurrentPopup();endPopup();}endPopup();}
 }
 
 void commandPalette(){
     static char query[128]="";if(commandPaletteRequested){query[0]=0;ImGui::OpenPopup("Find a control");commandPaletteRequested=false;}ImGui::SetNextWindowSize(ImVec2(std::min(480*scale,float(displayWidth)-32),0),ImGuiCond_Always);ImGui::SetNextWindowPos(ImVec2(displayWidth*.5f,displayHeight*.5f),ImGuiCond_Appearing,ImVec2(.5f,.5f));
-    if(beginPopup("Find a control")){if(ImGui::IsWindowAppearing())ImGui::SetKeyboardFocusHere();ImGui::SetNextItemWidth(-1);bool enter=ImGui::InputTextWithHint("##find","Find a control",query,sizeof(query),ImGuiInputTextFlags_EnterReturnsTrue);rememberBounds(300);std::string needle=query;std::transform(needle.begin(),needle.end(),needle.begin(),[](unsigned char c){return char(std::tolower(c));});const char* names[]={"Layout","Controls and sensitivity","Modes","Ninjabrain","Mapless overlay","Profiler overlay","Image and browser layers","Canvas style","Fullscreen","Thin","Wide","EyeZoom","Preemptive","Undo","Redo","Settings"};int first=-1;bool openSettings=false;
-        for(int i=0;i<16;++i){std::string candidate=names[i];std::transform(candidate.begin(),candidate.end(),candidate.begin(),[](unsigned char c){return char(std::tolower(c));});if(!needle.empty()&&candidate.find(needle)==std::string::npos)continue;if(first<0)first=i;if(selectable(names[i],false,0,ImVec2(0,28*scale))||(enter&&i==first)){if(i<4)selectedPage=i;else if(i==4||i==5){selectedPage=0;selectOverlay(i==4?3:2);}else if(i==6){selectedPage=0;auto sources=toolscreen::images();if(!sources.empty()){selectedImage=sources.front().id;layoutTarget=LayoutTarget::Source;}}else if(i==7){selectedPage=0;layoutTarget=LayoutTarget::Appearance;}else if(i<13){toolscreen::set(0,i-8);selectedPage=0;layoutTarget=i==11?LayoutTarget::Projector:LayoutTarget::Game;}else if(i==13)toolscreen::undo();else if(i==14)toolscreen::redo();else openSettings=true;ImGui::CloseCurrentPopup();}}if(first<0)ImGui::TextDisabled("No matches");endPopup();if(openSettings)settingsRequested=true;}
+    if(beginPopup("Find a control")){if(ImGui::IsWindowAppearing())ImGui::SetKeyboardFocusHere();ImGui::SetNextItemWidth(-1);bool enter=ImGui::InputTextWithHint("##find","Find a control",query,sizeof(query),ImGuiInputTextFlags_EnterReturnsTrue);rememberBounds(300);std::string needle=query;std::transform(needle.begin(),needle.end(),needle.begin(),[](unsigned char c){return char(std::tolower(c));});const char* names[]={"Layout","Controls and sensitivity","Modes","Ninjabrain","Mapless overlay","Profiler overlay","Image and browser layers","Canvas style","Fullscreen","Thin","Wide","EyeZoom","Preemptive","Undo","Redo","Settings","Rebinding"};int first=-1;bool openSettings=false;
+        for(int i=0;i<17;++i){std::string candidate=names[i];std::transform(candidate.begin(),candidate.end(),candidate.begin(),[](unsigned char c){return char(std::tolower(c));});if(!needle.empty()&&candidate.find(needle)==std::string::npos)continue;if(first<0)first=i;if(selectable(names[i],false,0,ImVec2(0,28*scale))||(enter&&i==first)){if(i<4)selectedPage=i;else if(i==4||i==5){selectedPage=0;selectOverlay(i==4?3:2);}else if(i==6){selectedPage=0;auto sources=toolscreen::images();if(!sources.empty()){selectedImage=sources.front().id;layoutTarget=LayoutTarget::Source;}}else if(i==7){selectedPage=0;layoutTarget=LayoutTarget::Appearance;}else if(i<13){toolscreen::set(0,i-8);selectedPage=0;layoutTarget=i==11?LayoutTarget::Projector:LayoutTarget::Game;}else if(i==13)toolscreen::undo();else if(i==14)toolscreen::redo();else if(i==16)selectedPage=4;else openSettings=true;ImGui::CloseCurrentPopup();}}if(first<0)ImGui::TextDisabled("No matches");endPopup();if(openSettings)settingsRequested=true;}
 }
 
 struct Vertex{float x,y,z,u,v;uint32_t color;};
@@ -751,15 +834,27 @@ std::vector<uint8_t> uiFrame(int width,int height,float delta,const std::string&
     std::lock_guard lock(uiMutex);ensureContext();displayWidth=width;displayHeight=height;auto state=snapshot();scale=float(state[34])*displayScale;if(std::abs(fontRasterScale-scale)>.001f)rebuildFonts(scale);auto& io=ImGui::GetIO();io.DisplaySize=ImVec2(float(std::max(1,width)),float(std::max(1,height)));io.DeltaTime=std::clamp(delta,.001f,.2f);io.FontGlobalScale=1;ImGui::GetStyle()=baseStyle;ImGui::GetStyle().ScaleAllSizes(scale);ImGui::NewFrame();controlBounds.clear();if(drag.active&&selectedPage!=0)finishDrag();
     float inset=windowInset();auto maximum=ImVec2(std::max(1.0f,float(width)-2*inset),std::max(1.0f,float(height)-2*inset));auto minimum=ImVec2(std::min(720*scale,maximum.x),std::min(420*scale,maximum.y));ImGui::SetNextWindowSizeConstraints(minimum,maximum);ImGui::SetNextWindowSize(ImVec2(std::min(900*scale,maximum.x),std::min(500*scale,maximum.y)),ImGuiCond_FirstUseEver);ImGui::SetNextWindowPos(ImVec2(width*.5f,height*.5f),ImGuiCond_FirstUseEver,ImVec2(.5f,.5f));
     if(windowLayout.read(configurationDirectory())){auto placement=windowLayout.restore();ImVec2 size(std::clamp(placement.width*scale,minimum.x,maximum.x),std::clamp(placement.height*scale,minimum.y,maximum.y));ImGui::SetNextWindowSize(size,ImGuiCond_Always);ImGui::SetNextWindowPos(fitWindowPosition(ImVec2(width*placement.centerX-size.x*.5f,height*placement.centerY-size.y*.5f),size),ImGuiCond_Always);}
-    if(pendingWindowResize){ImGui::SetNextWindowSize(pendingWindowSize,ImGuiCond_Always);auto current=ImGui::FindWindowByName("Macless");if(current)ImGui::SetNextWindowPos(fitWindowPosition(current->Pos,pendingWindowSize),ImGuiCond_Always);pendingWindowResize=false;}
-    if(pendingWindowMove){ImGui::SetNextWindowPos(pendingWindowPosition,ImGuiCond_Always);pendingWindowMove=false;}auto previous=ImGui::FindWindowByName("Macless");if(previous&&lastDisplay.x>0&&(lastDisplay.x!=width||lastDisplay.y!=height||std::abs(lastWindowScale-scale)>.001f)){float factor=scale/std::max(lastWindowScale,.1f);ImVec2 size(std::clamp(previous->Size.x*factor,minimum.x,maximum.x),std::clamp(previous->Size.y*factor,minimum.y,maximum.y));ImVec2 center(previous->Pos.x+previous->Size.x*.5f,previous->Pos.y+previous->Size.y*.5f);ImGui::SetNextWindowSize(size,ImGuiCond_Always);ImGui::SetNextWindowPos(fitWindowPosition(ImVec2(center.x-size.x*.5f,center.y-size.y*.5f),size),ImGuiCond_Always);}lastDisplay=ImVec2(float(width),float(height));lastWindowScale=scale;
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,232));ImGui::Begin("Macless",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);auto size=ImGui::GetWindowSize(),position=ImGui::GetWindowPos();controlBounds[501]=ImVec4(position.x,position.y,position.x+size.x,position.y+size.y);auto draw=ImGui::GetWindowDrawList();toolscreen::ui::drawShadow(ImGui::GetBackgroundDrawList(),position,size,scale);draw->AddLine(ImVec2(position.x+14*scale,position.y+51*scale),ImVec2(position.x+size.x-14*scale,position.y+51*scale),IM_COL32(52,55,60,200));
-    bool compactHeader=size.x<600*scale,showBrand=size.x>850*scale;float actionWidth=(compactHeader?64:132)*scale,tabWidth=std::min(476*scale,size.x-actionWidth-32*scale),tabLeft=showBrand?std::max(150*scale,(size.x-tabWidth)*.5f):16*scale;
-    if(showBrand){windowDragZone("move-window",16*scale,118*scale,position,size);draw->AddText(brandFont,brandFont->FontSize,ImVec2(position.x+16*scale,position.y+14*scale),color(bright),"Macless");windowDragZone("move-left",134*scale,std::max(0.0f,tabLeft-142*scale),position,size);}
+    if(pendingWindowResize){ImGui::SetNextWindowSize(pendingWindowSize,ImGuiCond_Always);auto current=ImGui::FindWindowByName("Macscreen");if(current)ImGui::SetNextWindowPos(fitWindowPosition(current->Pos,pendingWindowSize),ImGuiCond_Always);pendingWindowResize=false;}
+    if(pendingWindowMove){ImGui::SetNextWindowPos(pendingWindowPosition,ImGuiCond_Always);pendingWindowMove=false;}auto previous=ImGui::FindWindowByName("Macscreen");if(previous&&lastDisplay.x>0&&(lastDisplay.x!=width||lastDisplay.y!=height||std::abs(lastWindowScale-scale)>.001f)){float factor=scale/std::max(lastWindowScale,.1f);ImVec2 size(std::clamp(previous->Size.x*factor,minimum.x,maximum.x),std::clamp(previous->Size.y*factor,minimum.y,maximum.y));ImVec2 center(previous->Pos.x+previous->Size.x*.5f,previous->Pos.y+previous->Size.y*.5f);ImGui::SetNextWindowSize(size,ImGuiCond_Always);ImGui::SetNextWindowPos(fitWindowPosition(ImVec2(center.x-size.x*.5f,center.y-size.y*.5f),size),ImGuiCond_Always);}lastDisplay=ImVec2(float(width),float(height));lastWindowScale=scale;
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,232));ImGui::Begin("Macscreen",nullptr,ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);auto size=ImGui::GetWindowSize(),position=ImGui::GetWindowPos();controlBounds[501]=ImVec4(position.x,position.y,position.x+size.x,position.y+size.y);auto draw=ImGui::GetWindowDrawList();toolscreen::ui::drawShadow(ImGui::GetBackgroundDrawList(),position,size,scale);draw->AddLine(ImVec2(position.x+14*scale,position.y+51*scale),ImVec2(position.x+size.x-14*scale,position.y+51*scale),IM_COL32(52,55,60,200));
+    bool compactHeader=size.x<600*scale,showBrand=size.x>850*scale;float actionWidth=(compactHeader?64:132)*scale,tabWidth=std::min(536*scale,size.x-actionWidth-32*scale),tabLeft=showBrand?std::max(150*scale,(size.x-tabWidth)*.5f):16*scale;
+    if(showBrand){windowDragZone("move-window",16*scale,118*scale,position,size);draw->AddText(brandFont,brandFont->FontSize,ImVec2(position.x+16*scale,position.y+14*scale),color(bright),"Macscreen");windowDragZone("move-left",134*scale,std::max(0.0f,tabLeft-142*scale),position,size);}
     windowDragZone("move-right",tabLeft+tabWidth+8*scale,std::max(0.0f,size.x-actionWidth-20*scale-tabLeft-tabWidth-8*scale),position,size);
-    ImGui::SetCursorPos(ImVec2(tabLeft,8*scale));pageTab("Layout",0,tabWidth/4);rememberBounds(-1);ImGui::SameLine(0,0);pageTab(compactHeader?"Input":"Controls",1,tabWidth/4);rememberBounds(-2);ImGui::SameLine(0,0);pageTab("Modes",2,tabWidth/4);rememberBounds(-3);ImGui::SameLine(0,0);pageTab(compactHeader?"Ninja":"Ninjabrain",3,tabWidth/4);rememberBounds(-4);
+    ImGui::SetCursorPos(ImVec2(tabLeft,8*scale));
+    if(tabWidth<370*scale){
+        const char* pages[]={"Layout","Controls","Modes","Ninjabrain","Rebinding"};
+        ImGui::SetNextItemWidth(tabWidth);
+        if(ImGui::Combo("##page",&selectedPage,pages,5)){finishDrag();rebindCapture={};bindingMode=-1;bindingPressed.clear();bindingCollected.clear();}
+    }else{
+        float width=tabWidth/5;
+        pageTab("Layout",0,width);rememberBounds(-1);ImGui::SameLine(0,0);
+        pageTab(compactHeader?"Input":"Controls",1,width);rememberBounds(-2);ImGui::SameLine(0,0);
+        pageTab("Rebinding",4,width);rememberBounds(-5);ImGui::SameLine(0,0);
+        pageTab("Modes",2,width);rememberBounds(-3);ImGui::SameLine(0,0);
+        pageTab(compactHeader?"Ninja":"Ninjabrain",3,width);rememberBounds(-4);
+    }
     ImGui::SetCursorPos(ImVec2(size.x-actionWidth-12*scale,10*scale));if(!compactHeader){if(iconButton("Undo / Ctrl+Z",0,canUndo()))undo();ImGui::SameLine(0,4*scale);if(iconButton("Redo / Ctrl+Shift+Z",1,canRedo()))redo();ImGui::SameLine(0,4*scale);}if(iconButton("Settings",2))settingsRequested=true;rememberBounds(500);if(saveFailed)draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMax().x-3*scale,ImGui::GetItemRectMin().y+3*scale),3*scale,color(copper));ImGui::SameLine(0,4*scale);if(iconButton("Close / Esc",3)){if(flushSettings())closeRequested=true;}
-    ImGui::SetCursorPos(ImVec2(20*scale,72*scale));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(2*scale,4*scale));ImGui::BeginChild("content",ImVec2(size.x-40*scale,std::max(1.0f,size.y-96*scale)),ImGuiChildFlags_AlwaysUseWindowPadding);if(selectedPage==0)studio();else if(selectedPage==1)bindings();else if(selectedPage==2)modesSettings();else ninjabrainSettings();ImGui::EndChild();ImGui::PopStyleVar();settingsPopup(backend,error);commandPalette();autosave();
+    ImGui::SetCursorPos(ImVec2(20*scale,72*scale));ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(2*scale,4*scale));ImGui::BeginChild("content",ImVec2(size.x-40*scale,std::max(1.0f,size.y-96*scale)),ImGuiChildFlags_AlwaysUseWindowPadding);if(selectedPage==0)studio();else if(selectedPage==1)bindings();else if(selectedPage==2)modesSettings();else if(selectedPage==4)rebindingPage();else ninjabrainSettings();ImGui::EndChild();ImGui::PopStyleVar();settingsPopup(backend,error);commandPalette();autosave();
     if(status!=previousStatus){previousStatus=status;statusStarted=ImGui::GetTime();}if(!status.empty()&&(saveFailed||ImGui::GetTime()-statusStarted<2.5)){float wrap=std::max(1.0f,size.x-64*scale);auto extent=ImGui::CalcTextSize(status.c_str(),nullptr,false,wrap);ImVec2 point(position.x+16*scale,position.y+size.y-extent.y-24*scale);draw->AddRectFilled(point,ImVec2(point.x+extent.x+24*scale,point.y+extent.y+16*scale),IM_COL32(43,46,51,245),5*scale);draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),ImVec2(std::round(point.x+12*scale),std::round(point.y+8*scale)),color(saveFailed?copper:bright),status.c_str(),nullptr,wrap);}windowLayout.observe(position,size,io.DisplaySize,scale,ImGui::GetTime(),ImGui::IsMouseDown(0)||pendingWindowMove);ImGui::End();ImGui::Render();return serialize();
 }
 
@@ -776,23 +871,49 @@ void uiButton(int button,bool down){std::lock_guard lock(uiMutex);ensureContext(
 void uiScroll(float x,float y){std::lock_guard lock(uiMutex);ensureContext();ImGui::GetIO().AddMouseWheelEvent(x,y);}
 void uiKey(int keycode,int modifiers,bool down){
     std::lock_guard lock(uiMutex);ensureContext();auto& io=ImGui::GetIO();
-    if(bindingMode>=0||bindingRemapScan!=-1)return;
+    if(bindingMode>=0||rebindCapture.active())return;
     if(down&&drag.active&&keycode==27){bool restore=drag.committed;finishDrag();if(restore)undo();return;}
     if(down&&drag.active&&(modifiers&3264))finishDrag();
     io.AddKeyEvent(ImGuiMod_Shift,(modifiers&3)!=0);io.AddKeyEvent(ImGuiMod_Ctrl,(modifiers&192)!=0);io.AddKeyEvent(ImGuiMod_Alt,(modifiers&768)!=0);io.AddKeyEvent(ImGuiMod_Super,(modifiers&3072)!=0);
-    if(down&&(modifiers&3072||modifiers&192)&&!io.WantTextInput){if(keycode=='k')commandPaletteRequested=true;if(keycode=='z'){if(modifiers&3)redo();else undo();}if(keycode=='y')redo();if(keycode=='s')save();if(keycode>='1'&&keycode<='4')selectedPage=keycode-'1';if(keycode=='5'){selectedPage=0;layoutTarget=LayoutTarget::Appearance;}if(keycode=='6')settingsRequested=true;if(keycode=='7')selectedPage=3;}
+    if(down&&(modifiers&3072||modifiers&192)&&!io.WantTextInput){if(keycode=='k')commandPaletteRequested=true;if(keycode=='z'){if(modifiers&3)redo();else undo();}if(keycode=='y')redo();if(keycode=='s')save();if(keycode>='1'&&keycode<='4')selectedPage=keycode-'1';if(keycode=='5'){selectedPage=0;layoutTarget=LayoutTarget::Appearance;}if(keycode=='6')settingsRequested=true;if(keycode=='7')selectedPage=3;if(keycode=='8')selectedPage=4;}
     ImGuiKey key=ImGuiKey_None;if(keycode>='a'&&keycode<='z')key=ImGuiKey(ImGuiKey_A+keycode-'a');else if(keycode>='0'&&keycode<='9')key=ImGuiKey(ImGuiKey_0+keycode-'0');
     else switch(keycode){case 8:key=ImGuiKey_Backspace;break;case 9:key=ImGuiKey_Tab;break;case 13:key=ImGuiKey_Enter;break;case 27:key=ImGuiKey_Escape;break;case 32:key=ImGuiKey_Space;break;case 127:key=ImGuiKey_Delete;break;case 1073741897:key=ImGuiKey_Insert;break;case 1073741898:key=ImGuiKey_Home;break;case 1073741899:key=ImGuiKey_PageUp;break;case 1073741901:key=ImGuiKey_End;break;case 1073741902:key=ImGuiKey_PageDown;break;case 1073741903:key=ImGuiKey_RightArrow;break;case 1073741904:key=ImGuiKey_LeftArrow;break;case 1073741905:key=ImGuiKey_DownArrow;break;case 1073741906:key=ImGuiKey_UpArrow;break;default:break;}
     if(key!=ImGuiKey_None)io.AddKeyEvent(key,down);
 }
 void uiText(uint32_t codepoint){std::lock_guard lock(uiMutex);ensureContext();ImGui::GetIO().AddInputCharacter(codepoint);}
-void uiFocus(bool focused){std::lock_guard lock(uiMutex);ensureContext();ImGui::GetIO().AddFocusEvent(focused);closeRequested=false;if(!focused){flushSettings();if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,false);ImGui::ClearActiveID();ImGui::GetIO().WantTextInput=false;ImGui::GetIO().ClearInputKeys();ImGui::GetIO().ClearInputMouse();finishDrag();bindingMode=-1;bindingRemapScan=-1;bindingCollected.clear();bindingPressed.clear();}}
+void uiFocus(bool focused){std::lock_guard lock(uiMutex);ensureContext();ImGui::GetIO().AddFocusEvent(focused);closeRequested=false;if(!focused){flushSettings();if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,false);ImGui::ClearActiveID();ImGui::GetIO().WantTextInput=false;ImGui::GetIO().ClearInputKeys();ImGui::GetIO().ClearInputMouse();finishDrag();bindingMode=-1;rebindCapture={};bindingCollected.clear();bindingPressed.clear();}}
 bool uiCloseRequested(){std::lock_guard lock(uiMutex);return closeRequested;}
-bool uiEscapeActive(){std::lock_guard lock(uiMutex);ensureContext();return drag.active||bindingMode>=0||bindingRemapScan!=-1||ImGui::GetCurrentContext()->OpenPopupStack.Size>0||ImGui::GetIO().WantTextInput;}
+bool uiEscapeActive(){std::lock_guard lock(uiMutex);ensureContext();return drag.active||bindingMode>=0||rebindCapture.active()||ImGui::GetCurrentContext()->OpenPopupStack.Size>0||ImGui::GetIO().WantTextInput;}
 bool uiWantsText(){std::lock_guard lock(uiMutex);ensureContext();return ImGui::GetIO().WantTextInput;}
-bool uiBindingActive(){std::lock_guard lock(uiMutex);return bindingMode>=0||bindingRemapScan!=-1;}
-bool uiPhysicalKey(int scan,int keycode,int modifiers,bool down){std::lock_guard lock(uiMutex);ensureContext();if(scan<=0||scan>511)return false;if(bindingMode>=0){for(int key=224;key<=231;++key)bindingPressed.erase(key);for(int key:modifierScans(modifiers)){bindingPressed.insert(key);if(bindingCollected.size()<8)bindingCollected.insert(key);}if(down){bindingPressed.insert(scan);if(bindingCollected.size()<8)bindingCollected.insert(scan);}else bindingPressed.erase(scan);if(!down&&bindingPressed.empty()&&!bindingCollected.empty()){bindKeys(bindingMode,std::vector<int>(bindingCollected.begin(),bindingCollected.end()));bindingMode=-1;bindingCollected.clear();}return true;}if(bindingRemapScan!=-1){if(down){if(bindingRemapScan==-2){bindingRemapScan=scan;bindingRemapKey=keycode;}else{bindRemap({bindingRemapScan,bindingRemapKey,scan,keycode});bindingRemapScan=-1;}}return true;}return false;}
-void uiAssetStatus(int id,int width,int height,const std::string& error,int canvasWidth,int canvasHeight){std::lock_guard lock(uiMutex);bool first=!assetStatuses.contains(id)||assetStatuses[id].width<=0;assetStatuses[id]={width,height,error};if(width>0&&height>0)imageSize(id,width,height);if(first&&width>0&&height>0){auto sources=images();for(auto& image:sources)if(image.id==id&&std::abs(image.values[7]-.3)<.0001&&std::abs(image.values[8]-.3)<.0001){double ratio=double(height)/width*std::max(canvasWidth,1)/std::max(canvasHeight,1);editImage(id,8,std::clamp(image.values[7]*ratio,.01,1.0));}}}
+bool uiBindingActive(){std::lock_guard lock(uiMutex);return bindingMode>=0||rebindCapture.active();}
+bool uiPhysicalKey(int scan,int keycode,int modifiers,bool down){std::lock_guard lock(uiMutex);ensureContext();if(scan<=0||scan>511)return false;if(bindingMode>=0){for(int key=224;key<=231;++key)bindingPressed.erase(key);for(int key:modifierScans(modifiers)){bindingPressed.insert(key);if(bindingCollected.size()<8)bindingCollected.insert(key);}if(down){bindingPressed.insert(scan);if(bindingCollected.size()<8)bindingCollected.insert(scan);}else bindingPressed.erase(scan);if(!down&&bindingPressed.empty()&&!bindingCollected.empty()){bindKeys(bindingMode,std::vector<int>(bindingCollected.begin(),bindingCollected.end()));bindingMode=-1;bindingCollected.clear();}return true;}if(!rebindCapture.active())return false;
+    auto& capture=rebindCapture;
+    if(down){
+        if(capture.waitingRelease==0)capture.waitingRelease=scan;
+        return true;
+    }
+    if(scan!=capture.waitingRelease)return true;
+    capture.waitingRelease=0;
+    capture.error.clear();
+    if(capture.step==RebindStep::Source){
+        auto rows=remaps();
+        if(std::any_of(rows.begin(),rows.end(),[&](const KeyRemap& row){return row.sourceScan==scan&&scan!=capture.originalScan;})){
+            capture.error="That physical key already has a binding.";
+            return true;
+        }
+        capture.row.sourceScan=scan;
+        capture.row.sourceKey=keycode;
+        if(!capture.originalScan){capture.step=RebindStep::Output;return true;}
+    }else{
+        capture.row.targetScan=scan;
+        capture.row.targetKey=keycode;
+    }
+    if(capture.row.sourceScan==capture.row.targetScan){capture.error="Choose two different keys.";return true;}
+    if(setRemap(capture.row,capture.originalScan))capture={};
+    else capture.error="Binding changed. Cancel and select it again.";
+    return true;
+}
+void uiAssetStatus(int id,int width,int height,const std::string& error,int canvasWidth,int canvasHeight){std::lock_guard lock(uiMutex);bool first=!assetStatuses.contains(id)||assetStatuses[id].width<=0;assetStatuses[id]={width,height,error};imageSize(id,width,height);if(first&&width>0&&height>0){auto sources=images();for(auto& image:sources)if(image.id==id&&image.path!="window:ninjabrain"&&std::abs(image.values[7]-.3)<.0001&&std::abs(image.values[8]-.3)<.0001){double ratio=double(height)/width*std::max(canvasWidth,1)/std::max(canvasHeight,1);editImage(id,8,std::clamp(image.values[7]*ratio,.01,1.0));}}}
 }
 
 extern "C" {
@@ -804,6 +925,7 @@ void ts_ui_text(unsigned int character){toolscreen::uiText(character);}
 void ts_ui_focus(int focused){toolscreen::uiFocus(focused!=0);}
 int ts_ui_escape_active(){return toolscreen::uiEscapeActive();}
 int ts_ui_wants_text(){std::lock_guard lock(uiMutex);ensureContext();return ImGui::GetIO().WantTextInput?1:0;}
+int ts_ui_font_atlas(uint8_t* output,int capacity){auto data=toolscreen::fontAtlas();if(!output||capacity<int(data.size()))return -int(data.size());std::memcpy(output,data.data(),data.size());return int(data.size());}
 int ts_ui_frame(int width,int height,float delta,uint8_t* output,int capacity){auto data=toolscreen::uiFrame(width,height,delta,"Test renderer","");if(!output||capacity<int(data.size()))return -int(data.size());std::memcpy(output,data.data(),data.size());return int(data.size());}
 void ts_ui_display_scale(float value){toolscreen::uiDisplayScale(value);}
 void ts_ui_mouse(float x,float y){toolscreen::uiMouse(x,y);}

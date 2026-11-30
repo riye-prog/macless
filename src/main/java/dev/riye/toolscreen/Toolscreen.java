@@ -24,15 +24,15 @@ public final class Toolscreen implements ClientModInitializer {
             NativeBridge.load();
             GameplaySettings.initialize();
             NativeBridge.setOption("minecraft_version","26.3");
-            NinjabrainClient.start();
+
             Compositor.register();
             UiRenderer.register();
             ready = true;
-            LOGGER.info("Macless native core loaded for Minecraft 26.3");
+            LOGGER.info("Macscreen native core loaded for Minecraft 26.3");
         } catch (Throwable failure) {
             error = failure.getMessage() == null ? failure.toString() : failure.getMessage();
             failed = true;
-            LOGGER.error("Macless could not start", failure);
+            LOGGER.error("Macscreen could not start", failure);
         }
     }
 
@@ -53,7 +53,7 @@ public final class Toolscreen implements ClientModInitializer {
         Minecraft game=Minecraft.getInstance();var screen=game.gui.screen();
         if(!game.isWindowActive()||screen instanceof ToolscreenScreen)return false;
         if(screen==null)return game.level!=null;
-        if(screen instanceof net.minecraft.client.gui.screens.ChatScreen||screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen||screen instanceof net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen)return false;
+        if(SearchInput.active(screen)||screen instanceof net.minecraft.client.gui.screens.inventory.BookEditScreen||screen instanceof net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen)return false;
         net.minecraft.client.gui.components.events.GuiEventListener focused=screen;
         for(int depth=0;focused!=null&&depth<32;depth++){
             if(focused instanceof net.minecraft.client.gui.components.EditBox||focused instanceof net.minecraft.client.gui.components.MultiLineEditBox)return false;
@@ -112,10 +112,10 @@ public final class Toolscreen implements ClientModInitializer {
     public static void fail(Throwable failure) {
         failed = true;
         error = failure.getMessage() == null ? failure.toString() : failure.getMessage();
-        LOGGER.error("Macless composition stopped; game rendering remains active", failure);
+        LOGGER.error("Macscreen composition stopped; game rendering remains active", failure);
         Minecraft game = Minecraft.getInstance();
         game.execute(() -> {
-            if (game.player != null) game.player.sendSystemMessage(Component.literal("Macless paused. See the game log for details."));
+            if (game.player != null) game.player.sendSystemMessage(Component.literal("Macscreen paused. See the game log for details."));
         });
     }
 }

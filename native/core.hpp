@@ -34,7 +34,13 @@ struct ImageSource {
     int width=0;
     int height=0;
 };
-struct KeyRemap{int sourceScan,sourceKey,targetScan,targetKey;};
+constexpr int rebindModifierSetting = 154;
+constexpr int preserveMenuCursorSetting = 155;
+constexpr int rebindRepeatDelaySetting = 156;
+struct KeyRemap {
+    int sourceScan,sourceKey,targetScan,targetKey;
+};
+bool setRemap(KeyRemap mapping,int previousScan=0);
 Settings snapshot();
 void runtimeContext(bool inWorld,double baseSensitivity);
 std::string resolutionError();
@@ -81,7 +87,7 @@ std::array<double, 2> sensitivity();
 std::vector<KeyRemap> remaps();
 void bindRemap(KeyRemap mapping);
 void clearRemap(int scan);
-std::array<int,2> remapKey(int scan,int key);
+std::array<int,4> remapKey(int scan,int key,int modifiers=0);
 void releaseHeldInput();
 std::array<int, 2> viewport(int width, int height, int limit, bool suspended);
 std::vector<Quad> plan(int width, int height, int viewWidth, int viewHeight, bool suspended, double seconds);

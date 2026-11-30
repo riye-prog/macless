@@ -9,7 +9,8 @@ namespace {
 std::mutex inputMutex;
 std::set<int> pressed;
 std::set<int> consumed;
-std::vector<int> heldChord;
+struct HeldBinding {int mode;std::vector<int> chord;};
+std::vector<HeldBinding> heldBindings;
 std::atomic<int> restoreMode{-1};
 }
 
@@ -39,17 +40,25 @@ std::string scanName(int scan){
 }
 std::vector<int> modifierScans(int modifiers){std::vector<int> result;const int masks[]={64,1,256,1024,128,2,512,2048};for(int i=0;i<8;++i)if(modifiers&masks[i])result.push_back(224+i);return result;}
 int inputPersistentMode(int current){int mode=restoreMode.load();return mode>=0?mode:current;}
-void releasePhysicalInput(bool restore){std::lock_guard lock(inputMutex);int mode=restoreMode.exchange(-1);if(restore&&mode>=0)set(0,mode);pressed.clear();consumed.clear();heldChord.clear();}
+void releasePhysicalInput(bool restore){std::lock_guard lock(inputMutex);int mode=restoreMode.exchange(-1);if(restore&&mode>=0)set(0,mode);pressed.clear();consumed.clear();heldBindings.clear();}
 int inputEvent(int scan,int modifiers,int action,bool gameplay,bool editorAllowed){
     if(scan<=0||scan>511)return 0;
+    if(action==2){std::lock_guard lock(inputMutex);return consumed.contains(scan)?3:0;}
     auto state=snapshot();std::vector<std::vector<int>> binds;for(int i=0;i<17;++i)binds.push_back(binding(i));
     std::lock_guard lock(inputMutex);
     for(int key=224;key<=231;++key)pressed.erase(key);
     for(int key:modifierScans(modifiers))pressed.insert(key);
     if(action==0)pressed.erase(scan);else pressed.insert(scan);
     bool wasConsumed=action==0&&consumed.erase(scan)>0;int result=wasConsumed?3:0;
-    if(restoreMode.load()>=0&&!std::all_of(heldChord.begin(),heldChord.end(),[](int key){return pressed.contains(key);})){set(0,restoreMode.exchange(-1));heldChord.clear();result=wasConsumed?2:4;}
-    if(action==2)return consumed.contains(scan)?3:result;
+    if(restoreMode.load()>=0){
+        size_t count=heldBindings.size();
+        std::erase_if(heldBindings,[](const HeldBinding& held){return !std::all_of(held.chord.begin(),held.chord.end(),[](int key){return pressed.contains(key);});});
+        if(count!=heldBindings.size()){
+            if(heldBindings.empty())set(0,restoreMode.exchange(-1));
+            else set(0,heldBindings.back().mode);
+            result=wasConsumed?2:4;
+        }
+    }
     if(action!=1)return result;
     auto matches=[&](const std::vector<int>& keys){if(keys.empty()||std::find(keys.begin(),keys.end(),scan)==keys.end())return false;for(int key:pressed)if(((key>=224&&key<=231)||key==60)&&std::find(keys.begin(),keys.end(),key)==keys.end())return false;return std::all_of(keys.begin(),keys.end(),[](int key){return pressed.contains(key);});};
     bool f8Assigned=false;for(int i=0;i<16;++i)if(binds[i]==std::vector<int>{65})f8Assigned=true;
@@ -57,7 +66,7 @@ int inputEvent(int scan,int modifiers,int action,bool gameplay,bool editorAllowe
     if(!gameplay||state[128]<.5){pressed.erase(scan);return result;}
     int selected=-1;for(int i=0;i<int(modes().size());++i)if(matches(binds[i])&&(selected<0||binds[i].size()>binds[selected].size()))selected=i;
     if(selected<0)return result;
-    int current=int(state[0]);if(state[96+selected]>.5){if(restoreMode.load()<0)restoreMode=current;heldChord=binds[selected];set(0,selected);}else{restoreMode=-1;heldChord.clear();set(0,current==selected?0:selected);}consumed.insert(scan);return 2;
+    int current=int(state[0]);if(state[96+selected]>.5){if(!set(0,selected))return result;if(restoreMode.load()<0)restoreMode=current;std::erase_if(heldBindings,[selected](const HeldBinding& held){return held.mode==selected;});heldBindings.push_back({selected,binds[selected]});}else{if(!set(0,current==selected?0:selected))return result;restoreMode=-1;heldBindings.clear();}consumed.insert(scan);return 2;
 }
 }
 

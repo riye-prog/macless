@@ -10,7 +10,7 @@ import visual_ui as ui
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 VERSION=json.loads((ROOT/'src/main/resources/fabric.mod.json').read_text())['version'].split('+')[0]
-REVIEW=ROOT/'verification'/('macless-'+VERSION)
+REVIEW=ROOT/'verification'/('macscreen-'+VERSION)
 
 
 def verify(backend):

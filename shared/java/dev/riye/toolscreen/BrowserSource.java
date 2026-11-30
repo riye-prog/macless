@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -36,7 +37,7 @@ final class BrowserSource extends DesktopSource {
 
     void runSource()throws Exception{
         String scheme=URI.create(url).getScheme();if(!"https".equals(scheme)&&!"http".equals(scheme)&&!"file".equals(scheme))throw new IOException("Use an http, https or file URL");if(executable.isBlank())throw new IOException("Install Chrome, Edge or Chromium, or set Browser executable");
-        profile=Files.createTempDirectory("macless-browser-");Path log=profile.resolve("browser.log");
+        profile=Files.createTempDirectory("macscreen-browser-");Path log=profile.resolve("browser.log");
         try{
             process=new ProcessBuilder(executable,"--headless=new","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,"--window-size=960,540","--force-device-scale-factor=1","--hide-scrollbars","--no-first-run","--no-default-browser-check","--disable-extensions","--disable-sync","--disable-background-networking","--password-store=basic","about:blank").redirectOutput(log.toFile()).redirectErrorStream(true).start();
             Path endpoint=profile.resolve("DevToolsActivePort");long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);while(!Files.exists(endpoint)&&process.isAlive()&&!stopped&&System.nanoTime()<deadline)Thread.sleep(50);if(stopped)return;if(!Files.exists(endpoint))throw new IOException("Browser did not start. Check the Browser executable setting");
@@ -49,9 +50,9 @@ final class BrowserSource extends DesktopSource {
                 public CompletionStage<?> onClose(WebSocket value,int status,String reason){failPending(new IOException("Browser connection closed"));return null;}
             }).get(5,TimeUnit.SECONDS);
             command("Page.enable",Map.of());command("Emulation.setDeviceMetricsOverride",Map.of("width",960,"height",540,"deviceScaleFactor",1,"mobile",false));command("Emulation.setDefaultBackgroundColorOverride",Map.of("color",Map.of("r",0,"g",0,"b",0,"a",0)));command("Page.navigate",Map.of("url",url));
-            int retries=0;
+            int retries=0;byte[] previousPng=null;
             while(!stopped&&process.isAlive()){
-                long started=System.nanoTime();JsonObject result;try{result=command("Page.captureScreenshot",Map.of("format","png","fromSurface",true,"captureBeyondViewport",false,"optimizeForSpeed",true));retries=0;}catch(Exception failure){if(++retries>30)throw failure;Thread.sleep(100);continue;}byte[] png=Base64.getDecoder().decode(result.get("data").getAsString());BufferedImage image=ImageIO.read(new ByteArrayInputStream(png));if(image!=null)store(image);long remaining=TimeUnit.MILLISECONDS.toNanos(67)-(System.nanoTime()-started);if(remaining>0)TimeUnit.NANOSECONDS.sleep(remaining);
+                long started=System.nanoTime();JsonObject result;try{result=command("Page.captureScreenshot",Map.of("format","png","fromSurface",true,"captureBeyondViewport",false,"optimizeForSpeed",true));retries=0;}catch(Exception failure){if(++retries>30)throw failure;Thread.sleep(100);continue;}byte[] png=Base64.getDecoder().decode(result.get("data").getAsString());if(!Arrays.equals(previousPng,png)){BufferedImage image=ImageIO.read(new ByteArrayInputStream(png));if(image!=null){store(image);previousPng=png;}}long remaining=TimeUnit.MILLISECONDS.toNanos(67)-(System.nanoTime()-started);if(remaining>0)TimeUnit.NANOSECONDS.sleep(remaining);
             }
         }finally{
             Thread.interrupted();if(socket!=null)socket.abort();if(process!=null){process.destroy();try{if(!process.waitFor(3,TimeUnit.SECONDS))process.destroyForcibly();}catch(InterruptedException interrupted){process.destroyForcibly();Thread.interrupted();}}if(profile!=null)try(var paths=Files.walk(profile)){for(Path path:paths.sorted(Comparator.reverseOrder()).toList())try{Files.deleteIfExists(path);}catch(IOException ignored){}}

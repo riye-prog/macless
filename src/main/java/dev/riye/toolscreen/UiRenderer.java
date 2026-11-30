@@ -100,7 +100,7 @@ public final class UiRenderer {
         screenData.position(0).limit(uniformStride*2);
         encoder.writeToBuffer(uniformBuffer.slice(), screenData);
         GpuTextureView linearTarget = UiColorCompositor.prepare(encoder, target, region);
-        try (RenderPass pass = encoder.createRenderPass(() -> "Macless Dear ImGui", linearTarget, Optional.of(new Vector4f(0, 0, 0, 0)))) {
+        try (RenderPass pass = encoder.createRenderPass(() -> "Macscreen Dear ImGui", linearTarget, Optional.of(new Vector4f(0, 0, 0, 0)))) {
             pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
             pass.setVertexBuffer(0, vertexBuffer.slice(0, vertexBytes));
             metadata.position(8 + vertexBytes);
@@ -136,15 +136,15 @@ public final class UiRenderer {
         if (vertices != null && vertices.size() >= size) return;
         if (vertices != null) vertices.close();
         int capacity = Integer.highestOneBit(Math.max(size-1, 65535)) << 1;
-        vertices = new MappableRingBuffer(() -> "Macless ImGui vertices", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_WRITE, capacity);
+        vertices = new MappableRingBuffer(() -> "Macscreen ImGui vertices", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_WRITE, capacity);
         vertexData = ByteBuffer.allocateDirect(capacity).order(ByteOrder.nativeOrder());
-        if(uniforms==null){uniformStride=Math.max(32,RenderSystem.getDevice().getDeviceInfo().limits().minUniformOffsetAlignment());uniforms=new MappableRingBuffer(()->"Macless ImGui display",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_MAP_WRITE,uniformStride*2);screenData=ByteBuffer.allocateDirect(uniformStride*2).order(ByteOrder.nativeOrder());}
+        if(uniforms==null){uniformStride=Math.max(32,RenderSystem.getDevice().getDeviceInfo().limits().minUniformOffsetAlignment());uniforms=new MappableRingBuffer(()->"Macscreen ImGui display",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_MAP_WRITE,uniformStride*2);screenData=ByteBuffer.allocateDirect(uniformStride*2).order(ByteOrder.nativeOrder());}
     }
 
     private static void updatePreview(CommandEncoder encoder,GpuTextureView source,int width,int height){
         if(previewTexture==null||previewTexture.getWidth(0)!=width||previewTexture.getHeight(0)!=height||previewTexture.getFormat()!=source.texture().getFormat()){
             if(previewView!=null)previewView.close();if(previewTexture!=null)previewTexture.close();
-            previewTexture=RenderSystem.getDevice().createTexture("Macless live preview",GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,source.texture().getFormat(),width,height,1,1);
+            previewTexture=RenderSystem.getDevice().createTexture("Macscreen live preview",GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_DST,source.texture().getFormat(),width,height,1,1);
             previewView=RenderSystem.getDevice().createTextureView(previewTexture);
         }
         encoder.copyTextureToTexture(source.texture(),previewTexture,0,0,0,0,0,width,height);
@@ -170,7 +170,7 @@ public final class UiRenderer {
         if (width <= 0 || height <= 0 || atlas.length != 8L + width * (long) height * 4) throw new IllegalStateException("Invalid ImGui font atlas");
         var device = RenderSystem.getDevice();
         int mipLevels = Math.min(3, 32 - Integer.numberOfLeadingZeros(Math.max(width, height)));
-        fontTexture = device.createTexture("Macless ImGui font", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA8_UNORM, width, height, 1, mipLevels);
+        fontTexture = device.createTexture("Macscreen ImGui font", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA8_UNORM, width, height, 1, mipLevels);
         fontView = device.createTextureView(fontTexture);
         fontGeneration = generation;
         try (NativeImage image = new NativeImage(width, height, false)) {

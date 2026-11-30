@@ -2,10 +2,10 @@ plugins {
     id 'net.fabricmc.fabric-loom' version '1.18.4'
 }
 
-version = '1.0.2+26.3'
+version = '1.0.15+26.3'
 group = 'dev.riye'
 def verificationBuild = rootProject.hasProperty('verificationBuild') || rootProject.hasProperty('world') || rootProject.hasProperty('smoke')
-base { archivesName = verificationBuild ? 'macless-qa' : 'macless' }
+base { archivesName = verificationBuild ? 'macscreen-qa' : 'macscreen' }
 sourceSets.main.java.srcDir 'shared/java'
 sourceSets.main.resources.srcDir 'shared/resources'
 def systemName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
@@ -17,7 +17,7 @@ ext.nativeDirectory = file(providers.gradleProperty('nativeBuildDir').getOrElse(
 ext.prebuiltNatives = providers.gradleProperty('prebuiltNatives').orNull
 
 def generatedVariant = layout.buildDirectory.dir('generated/variant')
-def generatedVariantResources = layout.buildDirectory.dir('generated/variant-resources')
+def generatedVariantResources = layout.buildDirectory.dir('generated/macscreen-variant-resources')
 sourceSets.main.java.srcDir generatedVariant
 sourceSets.main.resources.srcDir generatedVariantResources
 tasks.register('generateBuildVariant') {
@@ -27,7 +27,7 @@ tasks.register('generateBuildVariant') {
         def source = generatedVariant.get().file('dev/riye/toolscreen/BuildVariant.java').asFile
         source.parentFile.mkdirs()
         source.text = 'package dev.riye.toolscreen;\npublic final class BuildVariant { public static final boolean VERIFICATION = ' + verificationBuild + '; private BuildVariant(){} }\n'
-        def descriptor = generatedVariantResources.get().file('macless-build.json').asFile
+        def descriptor = generatedVariantResources.get().file('macscreen-build.json').asFile
         descriptor.parentFile.mkdirs()
         descriptor.text = groovy.json.JsonOutput.toJson([verification: verificationBuild, approvalProfile: 'v8-review-1']) + '\n'
     }
@@ -36,7 +36,7 @@ compileJava.dependsOn 'generateBuildVariant'
 processResources.dependsOn 'generateBuildVariant'
 tasks.withType(Jar).configureEach {
     if (!verificationBuild) {
-        ['SmokeHarness','WorldHarness','ControlsProbe','RuntimeVerification','VerificationFixtures','LegacyHarness','LegacyVisualProbe','LegacyVisualBenchmark','LegacyControlsProbe','ModernVisualProbe','RenderColorProbe'].each { helper -> exclude 'dev/riye/toolscreen/' + helper + '*.class' }
+        ['SmokeHarness','WorldHarness','ControlsProbe','RuntimeVerification','VerificationFixtures','LegacyHarness','LegacyVisualProbe','LegacyVisualBenchmark','LegacyControlsProbe','ModernVisualProbe','RenderColorProbe','NinjabrainClient'].each { helper -> exclude 'dev/riye/toolscreen/' + helper + '*.class' }
     }
 }
 
@@ -82,6 +82,11 @@ tasks.register('desktopTest', JavaExec) {
     mainClass = 'dev.riye.toolscreen.DesktopContractTest'
     if (project.hasProperty('browserExecutable')) args project.property('browserExecutable').toString()
 }
+tasks.register('ninjabrainTest', JavaExec) {
+    dependsOn 'desktopVerificationClasses'
+    classpath = sourceSets.desktopVerification.runtimeClasspath
+    mainClass = 'dev.riye.toolscreen.NinjabrainApiTest'
+}
 tasks.register('boatEyeTest', JavaExec) {
     dependsOn 'desktopVerificationClasses'
     classpath = sourceSets.desktopVerification.runtimeClasspath
@@ -100,14 +105,14 @@ tasks.register('desktopJniTest', JavaExec) {
     args new File(nativeDirectory, nativeLibrary).absolutePath
     if (project.hasProperty('browserExecutable')) args project.property('browserExecutable').toString()
 }
-check.dependsOn 'nativeTest', 'desktopTest', 'desktopJniTest', 'boatEyeTest', 'menuTest'
+check.dependsOn 'nativeTest', 'desktopTest', 'desktopJniTest', 'boatEyeTest', 'menuTest', 'ninjabrainTest'
 
 processResources {
     dependsOn 'buildNative'
-    if (prebuiltNatives != null) { from(prebuiltNatives) { into 'natives' } }
+    if (prebuiltNatives != null) { from(prebuiltNatives) { include '**/libtoolscreen.dylib', '**/libtoolscreen.so', '**/toolscreen.dll', '**/macscreen-capture.exe'; into 'natives' } }
     else {
         from(new File(nativeDirectory, nativeLibrary)) { into 'natives/' + nativePlatform }
-        if (nativeOs == 'windows') from(new File(nativeDirectory, 'macless-capture.exe')) { into 'natives/' + nativePlatform }
+        if (nativeOs == 'windows') from(new File(nativeDirectory, 'macscreen-capture.exe')) { into 'natives/' + nativePlatform }
     }
     from('native/licenses') { into 'licenses' }
 }

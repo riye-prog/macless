@@ -21,8 +21,8 @@ public final class ModResources {
         int index=0;
         for(var root:container.getRootPaths()){
             if(!Files.isDirectory(root.resolve("assets/toolscreen")))continue;
-            var location=new PackLocationInfo("macless-renderer-"+index++,Component.literal("Macless renderer"),PackSource.BUILT_IN,Optional.empty());
-            var metadata=new Pack.Metadata(Component.literal("Macless renderer"),PackCompatibility.COMPATIBLE,FeatureFlagSet.of(),List.of());
+            var location=new PackLocationInfo("macless-renderer-"+index++,Component.literal("Macscreen renderer"),PackSource.BUILT_IN,Optional.empty());
+            var metadata=new Pack.Metadata(Component.literal("Macscreen renderer"),PackCompatibility.COMPATIBLE,FeatureFlagSet.of(),List.of());
             packs.accept(new Pack(location,new PathPackResources.PathResourcesSupplier(root),metadata,new PackSelectionConfig(true,Pack.Position.TOP,true)));
         }
     }

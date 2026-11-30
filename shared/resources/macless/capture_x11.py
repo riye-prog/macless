@@ -96,7 +96,10 @@ def main():
             raise RuntimeError('Expected --list or --capture window')
         target = int(sys.argv[2])
         composite = library('Xcomposite')
+        signature(composite, 'XCompositeRedirectWindow', None, [pointer, window, c.c_int])
         signature(composite, 'XCompositeNameWindowPixmap', window, [pointer, window])
+        composite.XCompositeRedirectWindow(display, target, 0)
+        previous_frame = None
         while True:
             started = time.monotonic()
             width, height = geometry(target)
@@ -117,6 +120,11 @@ def main():
                 if value.bits_per_pixel != 32 or value.red_mask != 0xff0000 or value.blue_mask != 0xff:
                     raise RuntimeError('Window capture requires a 24 or 32-bit TrueColor X11 display')
                 data = c.string_at(value.data, value.bytes_per_line * height)
+                frame = width, height, value.bytes_per_line, data
+                if frame == previous_frame:
+                    time.sleep(max(0, 1 / 30 - (time.monotonic() - started)))
+                    continue
+                previous_frame = frame
                 step = max(1, math.ceil(max(width / 1920, height / 1080)))
                 output_width, output_height = math.ceil(width / step), math.ceil(height / step)
                 rgba = bytearray(output_width * output_height * 4)

@@ -77,7 +77,7 @@ jobs:
         run: bash ./gradlew jar :legacy:remapJar -PprebuiltNatives=build/natives --console=plain
       - uses: actions/upload-artifact@v4
         with:
-          name: macless-jars
+          name: macscreen-jars
           path: |
             build/libs/*.jar
             legacy/build/libs/*+1.16.1.jar

@@ -11,7 +11,6 @@ import dev.riye.toolscreen.UiRenderer;
 import dev.riye.toolscreen.AssetManager;
 import dev.riye.toolscreen.NativeBridge;
 import dev.riye.toolscreen.WorldHarness;
-import dev.riye.toolscreen.NinjabrainClient;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -59,7 +58,7 @@ public abstract class MinecraftMixin {
             Compositor.close();
             UiRenderer.close();
             AssetManager.close();
-            NinjabrainClient.close();
+
         }
     }
 

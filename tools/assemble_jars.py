@@ -33,29 +33,30 @@ def assemble():
             offset = struct.unpack_from('<I', data, 60)[0]
             assert data[:2] == b'MZ' and data[offset:offset + 4] == b'PE\0\0' and struct.unpack_from('<H', data, offset + 4)[0] == 0x8664
         natives[target] = {'library': name, 'sha256': digest(path)}
-    helper = ROOT / 'build/natives/windows-x64/macless-capture.exe'
+    helper = ROOT / 'build/natives/windows-x64/macscreen-capture.exe'
     assert helper.read_bytes()[:2] == b'MZ'
     natives['windows-x64']['capture_sha256'] = digest(helper)
-    log = ROOT / 'verification' / ('macless-' + VERSION) / 'assemble-universal.log'
+    log = ROOT / 'verification' / ('macscreen-' + VERSION) / 'assemble-universal.log'
     with log.open('w') as output:
         result = subprocess.run(['./gradlew', 'jar', ':legacy:remapJar', '-PprebuiltNatives=' + str(ROOT / 'build/natives'), '--console=plain'], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
         raise RuntimeError('Universal JAR assembly failed: ' + str(log))
     jars = {}
     for version, folder, major in [('26.3', 'build/libs', 69), ('1.16.1', 'legacy/build/libs', 61)]:
-        jar = ROOT / folder / f'macless-{VERSION}+{version}.jar'
+        jar = ROOT / folder / f'macscreen-{VERSION}+{version}.jar'
         with zipfile.ZipFile(jar) as archive:
             assert archive.testzip() is None
             metadata = json.loads(archive.read('fabric.mod.json'))
-            assert json.loads(archive.read('macless-build.json')) == {'verification': False, 'approvalProfile': 'v8-review-1'}
+            assert json.loads(archive.read('macscreen-build.json')) == {'verification': False, 'approvalProfile': 'v8-review-1'}
             forbidden=['SmokeHarness','WorldHarness','ControlsProbe','RuntimeVerification','VerificationFixtures','LegacyHarness','LegacyVisualProbe','LegacyVisualBenchmark','LegacyControlsProbe','ModernVisualProbe','RenderColorProbe']
             assert not any(entry.startswith('dev/riye/toolscreen/'+helper) and entry.endswith('.class') for entry in archive.namelist() for helper in forbidden)
             assert not any('fabric-api' in entry or 'fabric-resource-loader' in entry for entry in archive.namelist())
             assert not metadata.get('jars')
+            assert metadata['name'] == 'Macscreen' and 'macscreen' in metadata['provides']
             assert metadata['id'] == 'toolscreen-native' and metadata['version'] == VERSION + '+' + version
             for target, details in natives.items():
                 assert hashlib.sha256(archive.read('natives/' + target + '/' + details['library'])).hexdigest() == details['sha256']
-            assert hashlib.sha256(archive.read('natives/windows-x64/macless-capture.exe')).hexdigest() == digest(helper)
+            assert hashlib.sha256(archive.read('natives/windows-x64/macscreen-capture.exe')).hexdigest() == digest(helper)
             assert struct.unpack_from('>H', archive.read('dev/riye/toolscreen/DesktopPlatform.class'), 6)[0] == major
             for name in ['imgui', 'toolscreen', 'freetype', 'libpng', 'inter', 'jetbrains-mono', 'monocraft', 'nlohmann-json']:
                 assert archive.read('licenses/' + name + '.txt')
@@ -63,7 +64,7 @@ def assemble():
                 assert archive.read('macless/' + name)
         jars[jar.name] = {'path': str(jar), 'sha256': digest(jar)}
     receipt = {'version': VERSION, 'natives': natives, 'jars': jars}
-    (ROOT / 'verification' / ('macless-' + VERSION) / 'artifacts.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    (ROOT / 'verification' / ('macscreen-' + VERSION) / 'artifacts.json').write_text(json.dumps(receipt, indent=2) + '\n')
     return receipt
 
 

@@ -57,7 +57,7 @@ def x11(root):
         if not display:
             raise RuntimeError('Xvfb did not start')
         window = x.XCreateSimpleWindow(display, x.XDefaultRootWindow(display), 40, 40, 640, 360, 0, 0, 0x123456)
-        x.XStoreName(display, window, b'Macless capture fixture')
+        x.XStoreName(display, window, b'Macscreen capture fixture')
         x.XMapWindow(display, window)
         x.XFlush(display)
         time.sleep(.3)

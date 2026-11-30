@@ -13,7 +13,7 @@ import org.joml.Vector4f;
 public final class RenderColorProbe {
     private static final class CaptureTarget extends RenderTarget {
         CaptureTarget(GpuTextureView view) {
-            super("Macless color probe", view.texture().getFormat(), null);
+            super("Macscreen color probe", view.texture().getFormat(), null);
             colorTexture = view.texture();
             colorTextureView = view;
             width = 8;
@@ -25,7 +25,7 @@ public final class RenderColorProbe {
 
     public static void run() {
         var device = RenderSystem.getDevice();
-        var texture = device.createTexture("Macless color probe", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA8_UNORM, 8, 8, 1, 1);
+        var texture = device.createTexture("Macscreen color probe", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA8_UNORM, 8, 8, 1, 1);
         var view = device.createTextureView(texture);
         var encoder = device.createCommandEncoder();
         encoder.clearColorTexture(texture, new Vector4f(0, 0, 1, 1));

@@ -13,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT / 'src/main/resources/fabric.mod.json').read_text())['version'].split('+')[0]
 DIRECTORY = ROOT / 'verification' / ('gui-' + VERSION)
 CASES = {
-    'legacy': ['python3', 'tools/verify_prism.py', '--launcher-log', os.environ.get('MACLESS_PRISM_LOG',''), '--instance', os.environ.get('MACLESS_PRISM_INSTANCE',''), '--jar', str(ROOT / f'legacy/build/libs/macless-{VERSION}+1.16.1.jar')],
+    'legacy': ['python3', 'tools/verify_prism.py', '--launcher-log', os.environ.get('MACLESS_PRISM_LOG',''), '--instance', os.environ.get('MACLESS_PRISM_INSTANCE',''), '--jar', str(ROOT / f'legacy/build/libs/macscreen-{VERSION}+1.16.1.jar')],
     'opengl': ['./gradlew', ':runClient', '-Pworld', '-Pfeatures', '-Pbackend=opengl', '--console=plain'],
     'vulkan': ['./gradlew', ':runClient', '-Pworld', '-Pfeatures', '-Pbackend=vulkan', '--console=plain'],
     'metal': ['./gradlew', ':runClient', '-Pworld', '-Pfeatures', '-Pbackend=opengl', '-Pmcopt='+os.environ.get('MACLESS_MCOPT',str(pathlib.Path.home()/'Downloads/mcopt-0.3.0-alpha.2.jar')), '--console=plain'],

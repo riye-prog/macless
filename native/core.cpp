@@ -91,6 +91,15 @@ toolscreen::Mirror mirrorPreset(const std::string& name, int preset) {
     return result;
 }
 
+toolscreen::ImageSource imageSource(int id,const std::string& path){
+    auto values=mirrorPreset("",4).values;
+    values[1]=values[2]=0;
+    values[3]=values[4]=1;
+    values[5]=.65;values[6]=.1;values[7]=values[8]=.3;
+    std::string name=path=="window:ninjabrain"?"Ninjabrain window":path.starts_with("browser:")?"Browser overlay":path.starts_with("window:")?"Window overlay":toolscreen::pathText(toolscreen::filePath(path).stem());
+    return {id,name,path,values};
+}
+
 Configuration defaults() {
     Configuration result;
     auto& s = result.settings;
@@ -126,7 +135,7 @@ Configuration defaults() {
     s[128]=1;s[129]=0;s[130]=60;s[132]=1;s[133]=1;s[134]=1;s[135]=3;s[136]=.73;s[137]=.16;s[138]=.25;s[139]=18;s[140]=.94;s[141]=3;s[142]=1;s[143]=250;s[153]=1;s[145]=1;
     for(int i=0;i<5;++i)result.bindings[i]={toolscreen::scanFromCode(int(s[64+i]))};
     result.bindings[16]={12,224};
-    result.options["ninja_url"]="http://127.0.0.1:52533";result.options["overlay_design"]="vanilla-3";result.options["eyezoom_grid"]="classic-9";result.options["approval_profile"]="v8-review-1";result.options["profiler_design"]="smooth-1";
+    result.options["overlay_design"]="vanilla-3";result.options["eyezoom_grid"]="classic-9";result.options["approval_profile"]="v8-review-1";result.options["profiler_design"]="smooth-1";
     result.mirrors={mirrorPreset("E Counter",1),mirrorPreset("Profiler",2),mirrorPreset("Mapless",3)};
     return result;
 }
@@ -155,6 +164,9 @@ double sanitize(int index, double value) {
     if (index == 19) return std::round(std::clamp(value, 1.0, 9.0));
     if (index == 34) return std::clamp(value, .75, 2.0);
     if (index == 39 || index == 40) return std::clamp(value, .001, 20.0);
+    if(index==toolscreen::preserveMenuCursorSetting)return value>=.5?1:0;
+    if(index==toolscreen::rebindRepeatDelaySetting)return std::round(std::clamp(value,0.,2000.));
+    if(index==toolscreen::rebindModifierSetting)return std::round(std::clamp(value,0.0,4.0));
     if(index==145)return value>=.5?1:0;
     if (index == 41 || (index >= 64 && index < 80)) return std::round(std::clamp(value, 0.0, 2147483647.0));
     if (index == 42 || (index >= 80 && index < 96)) return std::round(std::clamp(value, 0.0, 4095.0));
@@ -187,7 +199,8 @@ double sanitizeMirror(int field, double value) {
     if(field==38)return std::round(std::clamp(value,0.0,32.0));
     if(field==39)return std::clamp(value,0.0,1.6);
     if(field==35)return std::clamp(value,.5,2.5);
-    if(field==32||field==33)return std::round(std::clamp(value,0.0,3.0));
+    if(field==32)return std::round(std::clamp(value,0.0,3.0));
+    if(field==33)return std::round(std::clamp(value,0.0,4.0));
     return std::clamp(value, 0.0, 1.0);
 }
 
@@ -224,7 +237,7 @@ bool parse(const std::string& path, Configuration& result) {
     std::ifstream stream(toolscreen::filePath(path));
     std::string magic;
     int version = 0;
-    if (!(stream >> magic >> version) || magic != "toolscreen" || version<1 || version>6) return false;
+    if (!(stream >> magic >> version) || magic != "toolscreen" || version<1 || version>8) return false;
     result = defaults();result.options.erase("overlay_design");result.options.erase("eyezoom_grid");result.options.erase("approval_profile");result.options.erase("profiler_design");
     int count = version == 1 ? 36 : toolscreen::settingCount;
     if (version >= 2 && (!(stream >> count) || count != (version<4?128:toolscreen::settingCount))) return false;
@@ -278,7 +291,21 @@ bool parse(const std::string& path, Configuration& result) {
     }
     result.settings[0] = std::clamp(result.settings[0],0.0,double(result.modes.size()-1));
     int remapCount=0;
-    if(stream>>remapCount){if(remapCount<0||remapCount>128)return false;for(int i=0;i<remapCount;++i){toolscreen::KeyRemap mapping;if(!(stream>>mapping.sourceScan>>mapping.sourceKey>>mapping.targetScan>>mapping.targetKey)||mapping.sourceScan<0||mapping.sourceScan>512||mapping.targetScan<0||mapping.targetScan>512)return false;result.remaps.push_back(mapping);}}
+    if(stream>>remapCount){
+        if(remapCount<0||remapCount>128)return false;
+        for(int i=0;i<remapCount;++i){
+            toolscreen::KeyRemap mapping;
+            if(!(stream>>mapping.sourceScan>>mapping.sourceKey>>mapping.targetScan>>mapping.targetKey)||mapping.sourceScan<1||mapping.sourceScan>511||mapping.targetScan<1||mapping.targetScan>511)return false;
+            if(version==7){
+                int scope,character,shiftCharacter;
+                if(!(stream>>scope>>character>>shiftCharacter)||scope<1||scope>3)return false;
+                for(int value:{character,shiftCharacter})if(value<0||value>0x10ffff||(value>=0xd800&&value<=0xdfff))return false;
+                if(scope==2)continue;
+            }
+            if(mapping.sourceScan!=mapping.targetScan)result.remaps.push_back(mapping);
+        }
+        if(version<7)normalizeRemaps(result.remaps);
+    }
     else if(!stream.eof())return false;
     if(version>=4){int count=0;if(!(stream>>count)||count!=17)return false;for(auto& keys:result.bindings){int size=0;if(!(stream>>size)||size<0||size>8)return false;keys.clear();for(int i=0;i<size;++i){int key=0;if(!(stream>>key)||key<1||key>511)return false;keys.push_back(key);}}int options=0;if(!(stream>>options)||options<0||options>32)return false;for(int i=0;i<options;++i){std::string name,value;if(!(stream>>std::quoted(name)>>std::quoted(value))||name.size()>128||value.size()>4096)return false;result.options[name]=value;}}
     else for(int i=0;i<16;++i){auto keys=toolscreen::modifierScans(((int(result.settings[80+i])&1)?1:0)|((int(result.settings[80+i])&2)?64:0)|((int(result.settings[80+i])&4)?256:0)|((int(result.settings[80+i])&8)?1024:0));int key=toolscreen::scanFromCode(int(result.settings[64+i]));if(key>0)keys.push_back(key);result.bindings[i]=keys;}
@@ -286,6 +313,25 @@ bool parse(const std::string& path, Configuration& result) {
     if(version<5)for(auto& mirror:result.mirrors){mirror.values[35]=1;mirror.values[36]=.99;mirror.values[37]=1;}
     for(auto& mirror:result.mirrors){mirror.style=toolscreen::defaultOverlayStyle(int(mirror.values[33]));if(int(mirror.values[33])==1){mirror.style[toolscreen::ShowTitle]=0;if(version<6){mirror.values[36]=0;mirror.values[15]=0;}}mirror.obsValues=mirror.values;mirror.obsStyle=mirror.style;}
     if(version>=6){int count=0;if(!(stream>>count)||count!=int(result.mirrors.size()))return false;for(auto& mirror:result.mirrors){int separate=0,initialized=0;if(!(stream>>separate>>initialized)||(separate!=0&&separate!=1)||(initialized!=0&&initialized!=1))return false;mirror.separateObs=separate;mirror.obsInitialized=initialized;for(int field=0;field<toolscreen::OverlayPropertyCount;++field){double value;if(!(stream>>value)||!std::isfinite(value))return false;mirror.style[field]=sanitizeOverlay(field,value);}for(int field=0;field<40;++field){double value;if(!(stream>>value)||!std::isfinite(value))return false;mirror.obsValues[field]=sanitizeMirror(field,value);}for(int field=0;field<toolscreen::OverlayPropertyCount;++field){double value;if(!(stream>>value)||!std::isfinite(value))return false;mirror.obsStyle[field]=sanitizeOverlay(field,value);}}}
+    auto predictions=[](const auto& mirror){return int(mirror.values[33])==4;};
+    auto old=std::find_if(result.mirrors.begin(),result.mirrors.end(),[&](const auto& mirror){return predictions(mirror)&&mirror.values[0]>.5;});
+    if(old==result.mirrors.end())old=std::find_if(result.mirrors.begin(),result.mirrors.end(),predictions);
+    if(old!=result.mirrors.end()){
+        if(result.images.size()<32&&std::none_of(result.images.begin(),result.images.end(),[](const auto& image){return image.path=="window:ninjabrain";})){
+            auto mirror=imageSource(result.nextSource++,"window:ninjabrain");
+            for(int field:{0,5,6,7,8,9,14})mirror.values[field]=old->values[field];
+            mirror.values[5]=std::clamp(mirror.values[5],0.,1.-mirror.values[7]);
+            mirror.values[6]=std::clamp(mirror.values[6],0.,1.-mirror.values[8]);
+            result.images.push_back(std::move(mirror));
+        }
+        result.mirrors.erase(std::remove_if(result.mirrors.begin(),result.mirrors.end(),predictions),result.mirrors.end());
+        if(result.mirrors.empty()){
+            auto counter=mirrorPreset("E Counter",1);
+            counter.values[0]=0;
+            result.mirrors.push_back(counter);
+        }
+    }
+    result.options.erase("ninja_url");
     result.options.erase("syphon_name");
     return true;
 }
@@ -354,7 +400,6 @@ bool load(const std::string& path) {
     for(auto& mirror:loaded.mirrors){if(!(int(mirror.values[32])&1))mirror.values[0]=0;mirror.values[32]=1;mirror.separateObs=false;}
     for(auto& source:loaded.images){if(!(int(source.values[32])&1))source.values[0]=0;source.values[32]=1;}
     bool approvalUpgraded=loaded.options["approval_profile"]!="v8-review-1";
-    normalizeRemaps(loaded.remaps);
     if(approvalUpgraded){for(auto& mirror:loaded.mirrors){mirror.values[34]=0;if(int(mirror.values[33])==2&&std::abs(mirror.values[6]-.98)<.0001)mirror.values[6]=.46;mirror.style[Decimals]=std::min(2.0,mirror.style[Decimals]);mirror.obsStyle[Decimals]=std::min(2.0,mirror.obsStyle[Decimals]);}loaded.options["approval_profile"]="v8-review-1";}
     bool profilerUpgraded=loaded.options["profiler_design"]!="smooth-1";
     if(profilerUpgraded){
@@ -373,7 +418,7 @@ bool save() {
     std::string temporary=configPath+".tmp";
     {
         std::ofstream stream(filePath(temporary),std::ios::trunc);
-        stream<<"toolscreen 6\n"<<settingCount<<'\n'<<std::setprecision(17);
+        stream<<"toolscreen 8\n"<<settingCount<<'\n'<<std::setprecision(17);
         for(int i=0;i<settingCount;++i)stream<<(i==0?(heldModeKey?modeBeforeHold:inputPersistentMode(int(config.settings[0]))):config.settings[i])<<'\n';
         stream<<config.modes.size()<<'\n';
         for(auto& mode:config.modes)stream<<std::quoted(mode.name)<<' '<<mode.width<<' '<<mode.height<<'\n';
@@ -386,7 +431,7 @@ bool save() {
         stream<<config.mirrors.size()<<'\n';for(auto& mirror:config.mirrors){stream<<mirror.separateObs<<' '<<mirror.obsInitialized;for(double value:mirror.style)stream<<' '<<value;for(double value:mirror.obsValues)stream<<' '<<value;for(double value:mirror.obsStyle)stream<<' '<<value;stream<<'\n';}
         stream.flush();if(!stream.good())return false;
     }
-    {std::ifstream source(filePath(configPath));std::string signature;int version=0;if(source>>signature>>version&&signature=="toolscreen"&&version>=1&&version<6){std::error_code error;std::filesystem::copy_file(filePath(configPath),filePath(configPath+".v"+std::to_string(version)+".bak"),std::filesystem::copy_options::skip_existing,error);}}
+    {std::ifstream source(filePath(configPath));std::string signature;int version=0;if(source>>signature>>version&&signature=="toolscreen"&&version>=1&&version<8){std::error_code error;std::filesystem::copy_file(filePath(configPath),filePath(configPath+".v"+std::to_string(version)+".bak"),std::filesystem::copy_options::skip_existing,error);}}
     Configuration previous;
     if(parse(configPath,previous)){std::error_code error;std::filesystem::copy_file(filePath(configPath),filePath(configPath+".bak"),std::filesystem::copy_options::overwrite_existing,error);}
     bool result=replaceFile(temporary,configPath);
@@ -410,17 +455,17 @@ void removeMode(int index){std::lock_guard lock(stateMutex);if(index<5||index>=i
 std::vector<Mirror> mirrors(){std::lock_guard lock(stateMutex);return config.mirrors;}
 int selectedMirror(){std::lock_guard lock(stateMutex);return config.selectedMirror;}
 void selectMirror(int index){std::lock_guard lock(stateMutex);if(index>=0&&index<int(config.mirrors.size()))config.selectedMirror=index;}
-int addMirror(const std::string& name,int preset){std::lock_guard lock(stateMutex);if(config.mirrors.size()>=32)return -1;recordEdit(-20);config.mirrors.push_back(mirrorPreset(name,preset));config.selectedMirror=int(config.mirrors.size()-1);return config.selectedMirror;}
-void editMirror(int index,int field,double value){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||field<0||field>=40||!std::isfinite(value))return;value=sanitizeMirror(field,value);if(config.mirrors[size_t(index)].values[field]!=value||((field==7||field==8)&&config.mirrors[size_t(index)].values[31]!=0)){recordEdit(1000+index*40+field);config.mirrors[size_t(index)].values[field]=value;if(field==7)config.mirrors[size_t(index)].style[AutoWidth]=0;if(field==8&&config.mirrors[size_t(index)].values[33]>=2)config.mirrors[size_t(index)].values[37]=0;if(field==7||field==8)config.mirrors[size_t(index)].values[31]=0;}}
+int addMirror(const std::string& name,int preset){std::lock_guard lock(stateMutex);if(preset==5||config.mirrors.size()>=32)return -1;recordEdit(-20);config.mirrors.push_back(mirrorPreset(name,preset));config.selectedMirror=int(config.mirrors.size()-1);return config.selectedMirror;}
+void editMirror(int index,int field,double value){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||field<0||field>=40||!std::isfinite(value))return;if(field==33&&value>3)return;value=sanitizeMirror(field,value);if(config.mirrors[size_t(index)].values[field]!=value||((field==7||field==8)&&config.mirrors[size_t(index)].values[31]!=0)){recordEdit(1000+index*40+field);config.mirrors[size_t(index)].values[field]=value;if(field==7)config.mirrors[size_t(index)].style[AutoWidth]=0;if(field==8&&config.mirrors[size_t(index)].values[33]>=2)config.mirrors[size_t(index)].values[37]=0;if(field==7||field==8)config.mirrors[size_t(index)].values[31]=0;}}
 void setMirrorObsOverride(int index,bool enabled){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size()))return;auto& mirror=config.mirrors[size_t(index)];if(mirror.separateObs==enabled)return;recordEdit(-60);if(enabled&&!mirror.obsInitialized){mirror.obsValues=mirror.values;mirror.obsStyle=mirror.style;mirror.obsInitialized=true;}mirror.separateObs=enabled;}
-void editMirrorOutput(int index,int route,int field,double value){if(route!=1){editMirror(index,field,value);return;}std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||field<0||field>=40||!std::isfinite(value))return;auto& mirror=config.mirrors[size_t(index)];value=sanitizeMirror(field,value);if(!mirror.separateObs){recordEdit(-61);mirror.separateObs=true;if(!mirror.obsInitialized){mirror.obsValues=mirror.values;mirror.obsStyle=mirror.style;mirror.obsInitialized=true;}}if(mirror.obsValues[field]!=value){recordEdit(10000+index*40+field);mirror.obsValues[field]=value;if(field==7)mirror.obsStyle[AutoWidth]=0;if(field==8&&mirror.values[33]>=2)mirror.obsValues[37]=0;}}
+void editMirrorOutput(int index,int route,int field,double value){if(route!=1){editMirror(index,field,value);return;}std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||field<0||field>=40||!std::isfinite(value))return;auto& mirror=config.mirrors[size_t(index)];if(field==33&&value>3)return;value=sanitizeMirror(field,value);if(!mirror.separateObs){recordEdit(-61);mirror.separateObs=true;if(!mirror.obsInitialized){mirror.obsValues=mirror.values;mirror.obsStyle=mirror.style;mirror.obsInitialized=true;}}if(mirror.obsValues[field]!=value){recordEdit(10000+index*40+field);mirror.obsValues[field]=value;if(field==7)mirror.obsStyle[AutoWidth]=0;if(field==8&&mirror.values[33]>=2)mirror.obsValues[37]=0;}}
 void editOverlayStyle(int index,int route,int field,double value){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||field<0||field>=OverlayPropertyCount||!std::isfinite(value))return;auto& mirror=config.mirrors[size_t(index)];if(route==1&&!mirror.separateObs){recordEdit(-62);mirror.separateObs=true;if(!mirror.obsInitialized){mirror.obsValues=mirror.values;mirror.obsStyle=mirror.style;mirror.obsInitialized=true;}}auto& style=route==1?mirror.obsStyle:mirror.style;value=sanitizeOverlay(field,value);if(style[field]!=value){recordEdit(20000+route*3000+index*OverlayPropertyCount+field);style[field]=value;}}
 void copyMirrorOutput(int index,int sourceRoute,int destinationRoute){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||sourceRoute==destinationRoute)return;recordEdit(-63);auto& mirror=config.mirrors[size_t(index)];auto source=mirrorForOutput(mirror,sourceRoute);if(destinationRoute==1){mirror.obsValues=source.values;mirror.obsStyle=source.style;mirror.separateObs=true;mirror.obsInitialized=true;}else{int routes=int(mirror.values[32]);mirror.values=source.values;mirror.values[32]=routes;mirror.style=source.style;}}
 void duplicateMirror(int index){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size())||config.mirrors.size()>=32)return;recordEdit(-64);auto duplicate=config.mirrors[size_t(index)];duplicate.name+=" copy";config.mirrors.push_back(duplicate);config.selectedMirror=int(config.mirrors.size()-1);}
 void renameMirror(int index,const std::string& name){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size()))return;recordEdit(-21);config.mirrors[size_t(index)].name=name;}
 void removeMirror(int index){std::lock_guard lock(stateMutex);if(index<0||index>=int(config.mirrors.size()))return;recordEdit(-22);config.mirrors.erase(config.mirrors.begin()+index);if(config.mirrors.empty()){auto mirror=mirrorPreset("E Counter",1);mirror.values[0]=0;config.mirrors.push_back(mirror);}config.selectedMirror=std::min(config.selectedMirror,int(config.mirrors.size()-1));}
 std::vector<ImageSource> images(){std::lock_guard lock(stateMutex);auto result=config.images;for(auto& image:result){auto found=sourceDimensions.find(image.id);if(found!=sourceDimensions.end()&&found->second.path==image.path){image.width=found->second.width;image.height=found->second.height;}}return result;}
-int addImage(const std::string& path){std::lock_guard lock(stateMutex);if(config.images.size()>=32||path.empty())return -1;recordEdit(-30);auto base=mirrorPreset("",4).values;base[1]=base[2]=0;base[3]=base[4]=1;base[5]=.65;base[6]=.1;base[7]=.3;base[8]=.3;int id=config.nextSource++;std::string name=path.starts_with("browser:")?"Browser overlay":path.starts_with("window:")?"Window overlay":pathText(filePath(path).stem());config.images.push_back({id,name,path,base});return id;}
+int addImage(const std::string& path){std::lock_guard lock(stateMutex);if(config.images.size()>=32||path.empty())return -1;recordEdit(-30);int id=config.nextSource++;config.images.push_back(imageSource(id,path));return id;}
 int addBackground(const std::string& path){std::lock_guard lock(stateMutex);if(path.empty())return -1;auto previous=std::find_if(config.images.begin(),config.images.end(),[](auto& image){return image.id==int(config.settings[121]);});if(previous==config.images.end()&&config.images.size()>=32)return -1;recordEdit(-33);if(previous!=config.images.end()){if(previous->path!=path)previous->width=previous->height=0;previous->path=path;config.settings[124]=2;return previous->id;}auto values=mirrorPreset("",4).values;values[1]=values[2]=values[5]=values[6]=0;values[3]=values[4]=values[7]=values[8]=1;int id=config.nextSource++;config.images.push_back({id,"Canvas background",path,values});config.settings[121]=id;config.settings[124]=2;return id;}
 void imageSize(int id,int width,int height){std::lock_guard lock(stateMutex);for(auto& image:config.images)if(image.id==id){image.width=width;image.height=height;sourceDimensions[id]={image.path,width,height};}}
 void editImage(int id,int field,double value){std::lock_guard lock(stateMutex);if(field<0||field>=40||!std::isfinite(value))return;for(auto& image:config.images)if(image.id==id){value=sanitizeMirror(field,value);if(image.values[field]!=value||((field==7||field==8)&&image.values[31]!=0)){recordEdit(3000+id*40+field);image.values[field]=value;if(field==7||field==8)image.values[31]=0;}}}
@@ -458,8 +503,30 @@ void bindRemap(KeyRemap mapping){
     config.remaps.erase(std::remove_if(config.remaps.begin(),config.remaps.end(),[&](const auto& current){return current.sourceScan==mapping.sourceScan||current.targetScan==mapping.sourceScan||current.sourceScan==mapping.targetScan||current.targetScan==mapping.targetScan;}),config.remaps.end());
     if(mapping.sourceScan!=mapping.targetScan&&config.remaps.size()<=126){config.remaps.push_back(mapping);config.remaps.push_back({mapping.targetScan,mapping.targetKey,mapping.sourceScan,mapping.sourceKey});}
 }
-void clearRemap(int scan){std::lock_guard lock(stateMutex);recordEdit(-51);config.remaps.erase(std::remove_if(config.remaps.begin(),config.remaps.end(),[&](const auto& mapping){return mapping.sourceScan==scan||mapping.targetScan==scan;}),config.remaps.end());}
-std::array<int,2> remapKey(int scan,int key){std::lock_guard lock(stateMutex);if(config.settings[112]>.5)for(auto& mapping:config.remaps)if(mapping.sourceScan==scan)return {mapping.targetScan,mapping.targetKey};return {scan,key};}
+bool setRemap(KeyRemap mapping,int previousScan){
+    if(mapping.sourceScan<1||mapping.sourceScan>511||mapping.targetScan<1||mapping.targetScan>511||mapping.sourceScan==mapping.targetScan)return false;
+    std::lock_guard lock(stateMutex);
+    auto& rows=config.remaps;
+    auto source=[&](int scan){return std::find_if(rows.begin(),rows.end(),[scan](const KeyRemap& row){return row.sourceScan==scan;});};
+    auto existing=source(previousScan);
+    if(previousScan&&existing==rows.end())return false;
+    auto conflict=source(mapping.sourceScan);
+    if(conflict!=rows.end()&&conflict!=existing)return false;
+    if(existing==rows.end()&&rows.size()>=128)return false;
+    recordEdit(-50);
+    if(existing==rows.end())rows.push_back(mapping);else *existing=mapping;
+    return true;
+}
+void clearRemap(int scan){std::lock_guard lock(stateMutex);recordEdit(-51);config.remaps.erase(std::remove_if(config.remaps.begin(),config.remaps.end(),[&](const auto& mapping){return mapping.sourceScan==scan;}),config.remaps.end());}
+std::array<int,4> remapKey(int scan,int key,int modifiers){
+    std::lock_guard lock(stateMutex);
+    constexpr std::array<int,5> masks={0,3,192,768,3072};
+    int required=masks[size_t(config.settings[rebindModifierSetting])];
+    if(config.settings[112]>.5&&config.settings[128]>.5&&(!required||(required&modifiers))){
+        for(const auto& row:config.remaps)if(row.sourceScan==scan)return {row.targetScan,row.targetKey,required,int(config.settings[rebindRepeatDelaySetting])};
+    }
+    return {scan,key,0,0};
+}
 void releaseHeldInput(){releasePhysicalInput();std::lock_guard lock(stateMutex);if(heldModeKey){config.settings[0]=modeBeforeHold;heldModeKey=0;}}
 
 std::array<int,2> viewport(int width,int height,int limit,bool suspended){
@@ -511,7 +578,19 @@ std::vector<Quad> planForOutput(int width,int height,int viewWidth,int viewHeigh
         if(outputWidth>20)result.push_back(quad(double(viewWidth/2-int(cloneWidth)/2)/viewWidth,double(viewHeight/2-int(cloneHeight)/2)/viewHeight,cloneWidth/viewWidth,cloneHeight/viewHeight,outputX/width,outputY/height,outputWidth/width,outputHeight/height,576,0,seconds,1,outputWidth,outputHeight,cloneWidth));
     }
     for(auto& mirror:mirrors())if(int(mirror.values[32])&routeMask)appendSource(result,mirror.values,0,mode,width,height,viewWidth,viewHeight,seconds);
-    for(auto& image:imageList)if(image.id!=int(s[121])&&(int(image.values[32])&routeMask))appendSource(result,image.values,image.id,mode,width,height,viewWidth,viewHeight,seconds);
+    for(auto& image:imageList){
+        if(image.id==int(s[121])||!(int(image.values[32])&routeMask))continue;
+        auto values=image.values;
+        if(image.path=="window:ninjabrain"){
+            if(image.width<=0||image.height<=0)continue;
+            double croppedWidth=std::max(1.,image.width*values[3]);
+            double croppedHeight=std::max(1.,image.height*values[4]);
+            double fit=std::min(values[7]*width/croppedWidth,values[8]*height/croppedHeight);
+            values[7]=croppedWidth*fit/width;
+            values[8]=croppedHeight*fit/height;
+        }
+        appendSource(result,values,image.id,mode,width,height,viewWidth,viewHeight,seconds);
+    }
     return result;
 }
 }

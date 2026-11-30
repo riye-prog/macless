@@ -8,7 +8,9 @@
 #include <CoreMedia/CoreMedia.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -17,7 +19,7 @@
 namespace {
 struct SourceState{
     std::mutex mutex;
-    std::vector<uint8_t> pixels;
+    std::shared_ptr<const std::vector<uint8_t>> pixels;
     int width=0,height=0,sequence=0;
     bool stopped=false;
     std::string error;
@@ -31,7 +33,30 @@ NSMutableDictionary<NSNumber*,SCWindow*>* windowObjects;
 std::shared_ptr<SourceState> findSource(int id){std::lock_guard lock(sourceMutex);auto found=sourceStates.find(id);return found==sourceStates.end()?nullptr:found->second;}
 bool sourceStopped(const std::shared_ptr<SourceState>& state){std::lock_guard lock(state->mutex);return state->stopped;}
 void setSourceError(const std::shared_ptr<SourceState>& state,NSError* error){if(!state)return;std::lock_guard lock(state->mutex);state->error=error?error.localizedDescription.UTF8String:"Source unavailable";}
-void storePixels(const std::shared_ptr<SourceState>& state,std::vector<uint8_t> pixels,int width,int height){std::lock_guard lock(state->mutex);if(state->stopped)return;state->pixels=std::move(pixels);state->width=width;state->height=height;state->sequence++;state->error.clear();}
+void sizeWindowCapture(SCStreamConfiguration* config,CGSize points,double backingScale,double maxWidth){
+    double scale=std::min({backingScale,maxWidth/std::max(points.width,1.),1920./std::max(points.height,1.)});
+    config.width=std::max(1,int(std::round(points.width*scale)));
+    config.height=std::max(1,int(std::round(points.height*scale)));
+}
+void storePixels(const std::shared_ptr<SourceState>& state,std::vector<uint8_t> pixels,int width,int height){
+    if(width<1||height<1||int64_t(width)*height>16777216||pixels.size()!=size_t(width)*height*4)return;
+    std::shared_ptr<const std::vector<uint8_t>> previous;
+    {
+        std::lock_guard lock(state->mutex);
+        if(state->stopped)return;
+        if(state->error.empty()&&state->width==width&&state->height==height)previous=state->pixels;
+    }
+    if(previous&&*previous==pixels)return;
+    auto next=std::make_shared<const std::vector<uint8_t>>(std::move(pixels));
+    std::lock_guard lock(state->mutex);
+    if(state->stopped)return;
+    state->error.clear();
+    state->pixels=std::move(next);
+    state->width=width;
+    state->height=height;
+    state->sequence=state->sequence==std::numeric_limits<int>::max()?1:state->sequence+1;
+}
+
 }
 
 @interface TSNativeSource:NSObject<SCStreamOutput,SCStreamDelegate,WKNavigationDelegate>{
@@ -42,9 +67,14 @@ void storePixels(const std::shared_ptr<SourceState>& state,std::vector<uint8_t> 
     NSWindow* browserWindow;
     NSTimer* timer;
     BOOL snapshotPending;
+    BOOL botWindow;
+    CGSize botFrameSize;
+    double botBackingScale;
+    SCStreamConfiguration* botConfiguration;
 }
 -(void)startBrowser:(NSString*)url;
 -(void)startWindow:(SCWindow*)window;
+-(void)findBotWindow;
 -(void)stop;
 @end
 
@@ -86,29 +116,144 @@ void storePixels(const std::shared_ptr<SourceState>& state,std::vector<uint8_t> 
 }
 -(void)webView:(WKWebView*)view didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error{(void)view;(void)navigation;setSourceError(state,error);}
 -(void)webView:(WKWebView*)view didFailProvisionalNavigation:(WKNavigation*)navigation withError:(NSError*)error{(void)view;(void)navigation;setSourceError(state,error);}
+-(void)retryBotWindow{
+    __weak TSNativeSource* weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        TSNativeSource* source=weakSelf;
+        if(source&&!sourceStopped(source->state)&&!source->stream)[source findBotWindow];
+    });
+}
+-(void)findBotWindow{
+    botWindow=YES;
+    if(!CGPreflightScreenCaptureAccess()){
+        {std::lock_guard lock(state->mutex);state->error="Allow Screen Recording for Minecraft or Java to mirror the bot.";}
+        [self retryBotWindow];
+        return;
+    }
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO completionHandler:^(SCShareableContent* content,NSError* error){
+        if(sourceStopped(self->state))return;
+        SCWindow* found=nil;
+        for(SCWindow* window in content.windows){
+            NSString* title=[window.title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if(!title.length||[title caseInsensitiveCompare:@"Ninjabrain Bot"]!=NSOrderedSame||window.frame.size.width<1||window.frame.size.height<1)continue;
+            if(!found||(window.isOnScreen&&!found.isOnScreen)||(window.isOnScreen==found.isOnScreen&&window.windowID>found.windowID))found=window;
+        }
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(sourceStopped(self->state))return;
+            if(found){[self startWindow:found];return;}
+            {std::lock_guard lock(self->state->mutex);self->state->error=error?error.localizedDescription.UTF8String:"Waiting for the Ninjabrain Bot window";}
+            [self retryBotWindow];
+        });
+    }];
+}
+-(void)captureFailed:(SCStream*)capture error:(NSError*)error{
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(capture!=self->stream||sourceStopped(self->state))return;
+        if(self->botWindow&&!error){
+            std::lock_guard lock(self->state->mutex);
+            self->state->error="Waiting for the Ninjabrain Bot window";
+        }else setSourceError(self->state,error);
+        if(self->botWindow){
+            NSError* removalError=nil;
+            [capture removeStreamOutput:self type:SCStreamOutputTypeScreen error:&removalError];
+            self->stream=nil;
+            [self retryBotWindow];
+        }
+    });
+}
+-(void)watchBotWindow:(CGWindowID)windowId capture:(SCStream*)capture{
+    __weak TSNativeSource* weakSelf=self;
+    __weak SCStream* weakCapture=capture;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        TSNativeSource* source=weakSelf;
+        SCStream* watched=weakCapture;
+        if(!source||!watched||sourceStopped(source->state))return;
+        const void* identifier=reinterpret_cast<const void*>(uintptr_t(windowId));
+        CFArrayRef ids=CFArrayCreate(nullptr,&identifier,1,nullptr);
+        NSArray* windows=CFBridgingRelease(CGWindowListCreateDescriptionFromArray(ids));
+        CFRelease(ids);
+        BOOL exists=windows.count>0;
+        CGRect bounds=CGRectZero;
+        NSDictionary* description=windows.firstObject;
+        NSDictionary* geometry=description[(__bridge NSString*)kCGWindowBounds];
+        if(geometry)CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)geometry,&bounds);
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(source->stream!=watched||sourceStopped(source->state))return;
+            if(!windows){[source watchBotWindow:windowId capture:watched];return;}
+            if(exists){
+                if(bounds.size.width>0&&bounds.size.height>0&&!CGSizeEqualToSize(bounds.size,source->botFrameSize)){
+                    source->botFrameSize=bounds.size;
+                    sizeWindowCapture(source->botConfiguration,bounds.size,source->botBackingScale,960.);
+                    [watched updateConfiguration:source->botConfiguration completionHandler:^(NSError* failure){
+                        if(failure)[source captureFailed:watched error:failure];
+                    }];
+                }
+                [source watchBotWindow:windowId capture:watched];return;
+            }
+            [watched stopCaptureWithCompletionHandler:^(NSError*){}];
+            [source captureFailed:watched error:nil];
+        });
+    });
+}
 -(void)startWindow:(SCWindow*)window{
+    if(botWindow){
+        std::lock_guard lock(state->mutex);
+        state->error="Waiting for a frame. Open or restore the Ninjabrain Bot window.";
+    }
     SCContentFilter* filter=[[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration* config=[[SCStreamConfiguration alloc] init];
-    double factor=std::min(2.0,1920.0/std::max(window.frame.size.width,1.0));
-    config.width=std::max(1,int(window.frame.size.width*factor));config.height=std::max(1,int(window.frame.size.height*factor));
+    sizeWindowCapture(config,window.frame.size,filter.pointPixelScale,botWindow?960.:1920.);
+    config.scalesToFit=YES;
+    if(botWindow){botConfiguration=config;botFrameSize=window.frame.size;botBackingScale=filter.pointPixelScale;}
     config.pixelFormat=kCVPixelFormatType_32BGRA;config.minimumFrameInterval=CMTimeMake(1,30);config.queueDepth=3;config.showsCursor=NO;config.capturesAudio=NO;config.ignoreShadowsSingleWindow=YES;
     config.colorSpaceName=kCGColorSpaceSRGB;
     stream=[[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
     NSError* error=nil;
     dispatch_queue_t queue=dispatch_queue_create("dev.riye.toolscreen.window-capture",DISPATCH_QUEUE_SERIAL);
-    if(![stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error]){setSourceError(state,error);return;}
-    [stream startCaptureWithCompletionHandler:^(NSError* failure){if(failure)setSourceError(self->state,failure);}];
+    if(![stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error]){[self captureFailed:stream error:error];return;}
+    SCStream* started=stream;
+    [started startCaptureWithCompletionHandler:^(NSError* failure){
+        if(failure)[self captureFailed:started error:failure];
+        else if(self->botWindow)[self watchBotWindow:window.windowID capture:started];
+    }];
 }
--(void)stream:(SCStream*)capture didStopWithError:(NSError*)error{(void)capture;setSourceError(state,error);}
+-(void)stream:(SCStream*)capture didStopWithError:(NSError*)error{[self captureFailed:capture error:error];}
 -(void)stream:(SCStream*)capture didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type{
-    (void)capture;if(type!=SCStreamOutputTypeScreen||!CMSampleBufferIsValid(sample))return;
+    if(type!=SCStreamOutputTypeScreen||!CMSampleBufferIsValid(sample)||sourceStopped(state))return;
+    CFArrayRef attachments=CMSampleBufferGetSampleAttachmentsArray(sample,false);
+    if(attachments&&CFArrayGetCount(attachments)>0){
+        NSDictionary* info=(__bridge NSDictionary*)CFArrayGetValueAtIndex(attachments,0);
+        NSNumber* status=info[SCStreamFrameInfoStatus];
+        if(status){
+            auto frameStatus=SCFrameStatus(status.integerValue);
+            if(botWindow&&(frameStatus==SCFrameStatusBlank||frameStatus==SCFrameStatusSuspended)){
+                std::lock_guard lock(state->mutex);
+                state->error="Window capture paused. Restore the Ninjabrain Bot window.";
+            }
+            if(frameStatus!=SCFrameStatusComplete&&frameStatus!=SCFrameStatusStarted)return;
+        }
+    }
     CVPixelBufferRef pixel=CMSampleBufferGetImageBuffer(sample);if(!pixel)return;
-    CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);
     int width=int(CVPixelBufferGetWidth(pixel)),height=int(CVPixelBufferGetHeight(pixel));size_t stride=CVPixelBufferGetBytesPerRow(pixel);
+    if(width<1||height<1||int64_t(width)*height>16777216||CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess)return;
     const uint8_t* input=static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(pixel));
+    if(!input){CVPixelBufferUnlockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);return;}
     std::vector<uint8_t> output(size_t(width)*height*4);
-    if(input)for(int y=0;y<height;++y)for(int x=0;x<width;++x){size_t source=size_t(y)*stride+x*4,destination=(size_t(y)*width+x)*4;output[destination]=input[source+2];output[destination+1]=input[source+1];output[destination+2]=input[source];output[destination+3]=input[source+3];}
+    uint8_t visibleAlpha=0;
+    for(int y=0;y<height;++y){
+        const uint8_t* row=input+size_t(y)*stride;
+        uint8_t* destination=output.data()+size_t(y)*width*4;
+        for(int x=0;x<width;++x,row+=4,destination+=4){
+            destination[0]=row[2];destination[1]=row[1];destination[2]=row[0];destination[3]=row[3];
+            visibleAlpha|=row[3];
+        }
+    }
     CVPixelBufferUnlockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);
+    if(botWindow&&!visibleAlpha){
+        std::lock_guard lock(state->mutex);
+        state->error="The bot window is transparent. Restore it or check its opacity.";
+        return;
+    }
     storePixels(state,std::move(output),width,height);
 }
 -(void)stop{
@@ -132,7 +277,7 @@ void openImagePicker(bool background){
         panel.allowedContentTypes=@[UTTypeImage];
         panel.canChooseDirectories=NO;
         panel.allowsMultipleSelection=NO;
-        panel.message=@"Choose an image to overlay in Macless";
+        panel.message=@"Choose an image to overlay in Macscreen";
         [panel beginWithCompletionHandler:^(NSModalResponse response){
             if(response==NSModalResponseOK&&panel.URL.path){if(background)addBackground(panel.URL.path.UTF8String);else addImage(panel.URL.path.UTF8String);}
         }];
@@ -179,6 +324,7 @@ void startSource(int id,const std::string& path){
         if(sourceStopped(state))return;
         TSNativeSource* capture=[[TSNativeSource alloc] init];capture->state=state;runningSources()[@(id)]=capture;
         if([source hasPrefix:@"browser:"])[capture startBrowser:[source substringFromIndex:8]];
+        else if([source isEqualToString:@"window:ninjabrain"])[capture findBotWindow];
         else if([source hasPrefix:@"window:"]){
             NSArray<NSString*>* parts=[[source substringFromIndex:7] componentsSeparatedByString:@"|"];
             bool ownWindow=[parts[0] isEqualToString:@"self"];
@@ -198,9 +344,22 @@ void startSource(int id,const std::string& path){
 void stopSource(int id){
     auto source=findSource(id);if(source){std::lock_guard lock(source->mutex);source->stopped=true;}
     {std::lock_guard lock(sourceMutex);sourceStates.erase(id);}
-    dispatch_async(dispatch_get_main_queue(),^{TSNativeSource* capture=runningSources()[@(id)];[capture stop];[runningSources() removeObjectForKey:@(id)];});
+    dispatch_async(dispatch_get_main_queue(),^{TSNativeSource* capture=runningSources()[@(id)];if(capture&&capture->state==source){[capture stop];[runningSources() removeObjectForKey:@(id)];}});
 }
 std::array<int,3> sourceInfo(int id){auto source=findSource(id);if(!source)return {0,0,0};std::lock_guard lock(source->mutex);return {source->width,source->height,source->sequence};}
-int copySource(int id,uint8_t* destination,int capacity,int previousSequence){auto source=findSource(id);if(!source||!destination)return 0;std::lock_guard lock(source->mutex);if(source->sequence==previousSequence||capacity!=int(source->pixels.size()))return 0;std::copy(source->pixels.begin(),source->pixels.end(),destination);return source->sequence;}
+int copySource(int id,uint8_t* destination,int capacity,int previousSequence){
+    auto source=findSource(id);
+    if(!source||!destination)return 0;
+    std::shared_ptr<const std::vector<uint8_t>> pixels;
+    int sequence;
+    {
+        std::lock_guard lock(source->mutex);
+        pixels=source->pixels;
+        sequence=source->sequence;
+    }
+    if(!pixels||sequence==previousSequence||capacity!=int(pixels->size()))return 0;
+    std::copy(pixels->begin(),pixels->end(),destination);
+    return sequence;
+}
 std::string sourceError(int id){auto source=findSource(id);if(!source)return "";std::lock_guard lock(source->mutex);return source->error;}
 }

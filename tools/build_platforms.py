@@ -48,7 +48,7 @@ def wrapper(name, arguments):
 def build(target):
     directory = ROOT / 'build' / ('native-' + target)
     directory.mkdir(parents=True, exist_ok=True)
-    log = ROOT / 'verification' / ('macless-' + VERSION) / ('build-' + target + '.log')
+    log = ROOT / 'verification' / ('macscreen-' + VERSION) / ('build-' + target + '.log')
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text('')
     options = ['-DMACLESS_BUNDLED_FREETYPE=ON', '-DCMAKE_BUILD_TYPE=Release', '-DFETCHCONTENT_SOURCE_DIR_IMGUI=' + str(ROOT / 'build/native/_deps/imgui-src')]
@@ -103,7 +103,7 @@ def build(target):
     library = 'toolscreen.dll' if target.startswith('windows') else 'libtoolscreen.dylib' if target.startswith('macos') else 'libtoolscreen.so'
     shutil.copy2(directory / library, destination / library)
     if target.startswith('windows'):
-        shutil.copy2(directory / 'macless-capture.exe', destination / 'macless-capture.exe')
+        shutil.copy2(directory / 'macscreen-capture.exe', destination / 'macscreen-capture.exe')
     return {'target': target, 'library': str(destination / library), 'sha256': hashlib.sha256((destination / library).read_bytes()).hexdigest(), 'log': str(log)}
 
 

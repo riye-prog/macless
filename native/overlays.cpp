@@ -15,7 +15,7 @@ struct TextRun {
 };
 struct Rectangle {float x,y,width,height;ImU32 color;float radius=0;};
 struct Slice {double value;ImU32 color;};
-struct Pie {float x=0,y=0,radius=0,depth=0;std::vector<Slice> slices;};
+struct Pie {float x=0,y=0,radius=0,depth=0;std::vector<Slice> slices;bool flat=false;};
 struct OverlayLayout {
     float width=0,height=0,fit=1;
     std::vector<TextRun> text;
@@ -36,7 +36,7 @@ ImFont* face(int choice){auto& fonts=ImGui::GetIO().Fonts->Fonts;return fonts[ch
 ImFont* valueFace(int choice){auto& fonts=ImGui::GetIO().Fonts->Fonts;return fonts[choice==3&&fonts.Size>7?7:choice==1&&fonts.Size>5?5:3];}
 std::string percent(double value,int decimals){char text[64];std::snprintf(text,sizeof(text),"%.*f%%",decimals,value);return text;}
 std::string sectionName(const std::string& raw){
-    if(raw=="blockEntities"||raw=="block_entities"||raw=="extractVisibleBlockEntitiesForRendering")return "Block entities";
+    if(toolscreen::blockEntitySection(raw))return "Block entities";
     if(raw=="gameRenderer")return "Renderer";
     if(raw=="scheduledPacketProcessing")return "Packets";
     if(raw=="unspecified")return "Other";
@@ -47,7 +47,6 @@ std::string sectionName(const std::string& raw){
     if(!result.empty())result[0]=char(std::toupper(static_cast<unsigned char>(result[0])));
     return result;
 }
-bool blockSection(const std::string& raw){return raw=="blockEntities"||raw=="block_entities"||raw=="extractVisibleBlockEntitiesForRendering";}
 Counter parseCounter(const std::string& text){
     Counter result;auto slash=text.find('/');if(slash==std::string::npos)return result;
     size_t left=slash,right=slash+1;while(left>0&&std::isdigit(static_cast<unsigned char>(text[left-1])))--left;while(right<text.size()&&std::isdigit(static_cast<unsigned char>(text[right])))++right;
@@ -56,10 +55,65 @@ Counter parseCounter(const std::string& text){
     double rendered=std::strtod(result.rendered.c_str(),nullptr),total=std::strtod(result.total.c_str(),nullptr);
     result.fraction=total>0?std::clamp(rendered/total,0.0,1.0):0;result.valid=true;return result;
 }
+std::string wholePercent(double value){
+    auto formatted=percent(value,2);
+    return formatted.substr(0,formatted.find_first_not_of("0123456789"));
+}
+OverlayLayout spikeLayout(const toolscreen::Mirror& mirror,ImVec2 size,const toolscreen::DebugState& debug){
+    using namespace toolscreen;
+    OverlayLayout out;
+    if(debug.path.empty()||debug.rows.empty())return out;
+    const auto& v=mirror.values;
+    const auto& style=mirror.style;
+    const ProfileRow* blocks=nullptr;
+    const ProfileRow* unspecified=nullptr;
+    float alpha=float(v[9]);
+    ImU32 orange=IM_COL32(255,131,78,255),green=IM_COL32(0,185,118,255),pink=IM_COL32(247,88,204,255);
+    for(const auto& row:debug.rows){
+        ImU32 tint=profileColor(row.color,alpha);
+        if(blockEntitySection(row.name)){blocks=&row;tint=shade(orange,1,alpha);}
+        else if(row.name=="unspecified"){unspecified=&row;tint=shade(green,1,alpha);}
+        else if(row.name=="entities"||row.name=="extractVisibleEntitiesForRendering")tint=shade(pink,1,alpha);
+        out.pie.slices.push_back({row.percentage,tint});
+    }
+    if(!blocks&&debug.path!="root/gameRenderer/level/entities"&&debug.path!="root/frame/extract/level")return {};
+    float unit=size.y/900*float(v[35]);
+    float diameter=122*unit*float(v[39]>0?v[39]:1),pieHeight=diameter*.90f;
+    float padding=(float(style[Padding])+1)*unit,gap=10*unit;
+    ImFont* font=valueFace(int(style[FontFace]));
+    float fontSize=45*unit*float(style[ValueScale]);
+    float numberWidth=std::max(measure(font,fontSize,"00"),measure(font,fontSize,"88"));
+    for(const auto* row:{blocks,unspecified})if(row)numberWidth=std::max(numberWidth,measure(font,fontSize,wholePercent(row->percentage)));
+    float rowSpacing=std::max(pieHeight*.46f,fontSize*.95f);
+    float bodyHeight=std::max(pieHeight,rowSpacing+fontSize);
+    float naturalWidth=2*padding+diameter+gap+numberWidth,naturalHeight=2*padding+bodyHeight;
+    float safe=std::min(12*size.y/900,std::min(size.x,size.y)*.03f);
+    out.width=std::clamp(style[AutoWidth]>.5?naturalWidth:float(v[7])*size.x,1.f,std::max(1.f,size.x-2*safe));
+    out.height=std::clamp(v[37]>.5?naturalHeight:float(v[8])*size.y,1.f,std::max(1.f,size.y-2*safe));
+    out.fit=std::min(out.width/naturalWidth,out.height/naturalHeight);
+    float left=(out.width/out.fit-naturalWidth)*.5f+padding,centerY=out.height/(2*out.fit);
+    out.pie.x=left+diameter*.5f;
+    out.pie.y=centerY;
+    out.pie.radius=diameter*.5f;
+    out.pie.flat=true;
+    auto label=[&](const ProfileRow* row,float middle,ImU32 tint){
+        if(!row)return;
+        std::string text=wholePercent(row->percentage);
+        float right=left+diameter+gap+numberWidth;
+        float labelSize=fontSize*std::min(1.f,numberWidth/std::max(1.f,measure(font,fontSize,text)));
+        const auto* digit=font->FindGlyph('8');
+        float top=middle-(digit->Y0+digit->Y1)*.5f*labelSize/font->FontSize;
+        out.text.push_back({font,labelSize,right-measure(font,labelSize,text),top,0,tint,text,style[TextOutline]>.5});
+    };
+    label(blocks,centerY-rowSpacing*.5f,IM_COL32(249,174,69,int(alpha*255)));
+    label(unspecified,centerY+rowSpacing*.5f,shade(green,1,alpha));
+    return out;
+}
 OverlayLayout layout(const toolscreen::Mirror& mirror,ImVec2 size,const toolscreen::DebugState& debug){
     using namespace toolscreen;
     OverlayLayout out;const auto& v=mirror.values;const auto& s=mirror.style;
     int type=int(v[33]),decimals=int(s[Decimals]),fontChoice=int(s[FontFace]);bool pixel=fontChoice==3;
+    if(type==3)return spikeLayout(mirror,size,debug);
     float unit=std::max(.001f,size.y/900*float(v[35]));
     auto snap=[&](float value){return pixel?std::max(1.0f,std::round(value)):value;};
     float textSize=snap((type==2?15:14)*unit),smallSize=snap((type==2?12:11)*unit),titleSize=snap((type==2?16:14)*unit*float(s[TitleScale]));
@@ -67,15 +121,13 @@ OverlayLayout layout(const toolscreen::Mirror& mirror,ImVec2 size,const toolscre
     ImFont* font=face(fontChoice),*numbers=face(pixel?3:1),*strong=valueFace(fontChoice);
     float alpha=float(v[9]),padding=float(s[Padding])*unit,safety=3*unit,gap=6*unit;
     auto ink=styleColor(s,TextRed,alpha),muted=styleColor(s,MutedRed,alpha);
-    Counter counter=parseCounter(debug.counter);ProfileRow mapless;
-    if(type==3&&!maplessRow(debug,mapless,v[34]>.5))return {};
+    Counter counter=parseCounter(debug.counter);
     float numericWidth=std::max(measure(numbers,textSize,percent(100,decimals)),measure(font,smallSize,"Parent"))+12*unit;
     float nameWidth=140*unit;
     for(const auto& row:debug.rows){numericWidth=std::max(numericWidth,measure(numbers,textSize,percent(row.global,decimals))+12*unit);nameWidth=std::max(nameWidth,measure(font,textSize,sectionName(row.name)));}
     int columns=int(s[ShowLocal]>.5)+int(s[ShowGlobal]>.5);float chartScale=v[39]>0?float(v[39]):1;
     float required=0;
     if(type==1){required=counter.valid?measure(strong,numberSize,counter.rendered)+measure(strong,numberSize*.7f,counter.total)+38*unit:measure(strong,numberSize,debug.counter);required=std::max(required,188*unit);}
-    else if(type==3){required=std::max(194*unit,measure(strong,numberSize,percent(s[ShowGlobal]>.5?mapless.global:mapless.percentage,decimals)));}
     else{required=std::clamp(nameWidth,140*unit,240*unit)+columns*numericWidth+40*unit+(s[ShowBars]>.5?176*unit*chartScale:0);}
     if(s[ShowTitle]>.5)required=std::max(required,measure(font,titleSize,mirror.name));
     float safe=std::min(12*size.y/900,std::min(size.x,size.y)*.03f),maximumWidth=std::max(8.0f,size.x-2*safe),maximumHeight=std::max(8.0f,size.y-2*safe);
@@ -107,17 +159,6 @@ OverlayLayout layout(const toolscreen::Mirror& mirror,ImVec2 size,const toolscre
             if(s[ShowDetails]>.5){float labelHeight=0;if(rendered)labelHeight=add(font,smallSize,"Rendered",muted,x,y,std::max(1.0f,renderedArea+separator));if(total)labelHeight=std::max(labelHeight,add(font,smallSize,"Total",muted,totalX,y,std::max(1.0f,totalArea)));y+=labelHeight+gap;}
             if(s[ShowBars]>.5){y+=5*unit;meter(counter.fraction,shade(ink,.74f));}
         }else line(strong,numberSize*std::min(1.0f,content/std::max(1.0f,measure(strong,numberSize,debug.counter))),debug.counter,ink,int(s[TextAlignment]));
-    }else if(type==3){
-        if(s[ShowGlobal]>.5||s[ShowLocal]>.5){
-            std::string value=percent(s[ShowGlobal]>.5?mapless.global:mapless.percentage,decimals);value.pop_back();
-            float size=numberSize,percentSize=numberSize*.52f,percentWidth=measure(font,percentSize,"%"),width=measure(strong,size,value)+percentWidth+5*unit;
-            float fit=std::min(1.0f,content/std::max(1.0f,width));size*=fit;percentSize*=fit;width*=fit;
-            float x=left+std::max(0.0f,content-width)*(s[TextAlignment]==1?.5f:s[TextAlignment]==2?1:0);
-            add(strong,size,value,ink,x,y);add(font,percentSize,"%",muted,x+measure(strong,size,value)+5*unit*fit,y+size-percentSize);y+=size+gap;
-        }
-        if(s[ShowDetails]>.5)line(font,smallSize,"Block entities",muted,int(s[TextAlignment]));
-        if(s[ShowGlobal]>.5&&s[ShowLocal]>.5){y+=3*unit;line(numbers,smallSize,"Parent  "+percent(mapless.percentage,decimals),muted,int(s[TextAlignment]));}
-        if(s[ShowBars]>.5){y+=3*unit;meter(mapless.global*.01,profileColor(mapless.color,alpha));}
     }else if(type==2){
         if(s[ShowPath]>.5)line(font,smallSize,debug.path,muted);
         float chartWidth=s[ShowBars]>.5&&content>320*unit?std::min(164*unit*chartScale,content*.40f):0;
@@ -136,7 +177,7 @@ OverlayLayout layout(const toolscreen::Mirror& mirror,ImVec2 size,const toolscre
             float nameHeight=font->CalcTextSizeA(textSize,FLT_MAX,nameRoom,sectionName(row.name).c_str()).y;
             float height=std::max(float(s[RowHeight])*unit,nameHeight+12*unit);if(stacked&&columns)height+=smallSize+6*unit;
             auto tint=profileColor(row.color,alpha);
-            if(blockSection(row.name))rect(legendLeft-7*unit,rowY-5*unit,legendWidth+7*unit,height-2*unit,shade(tint,1,.06f),5*unit);
+            if(blockEntitySection(row.name))rect(legendLeft-7*unit,rowY-5*unit,legendWidth+7*unit,height-2*unit,shade(tint,1,.06f),5*unit);
             if(i+1<count)rect(legendLeft,rowY+height-7*unit,legendWidth,unit,color(1,1,1,.035f*alpha));
             if(s[ShowIndices]>.5&&row.name!="unspecified"){
                 float w=21*unit,h=20*unit;rect(legendLeft,rowY-2*unit,w,h,color(1,1,1,.045f*alpha),4*unit);
@@ -178,8 +219,34 @@ void triangle(ImDrawList* draw,ImVec2 a,ImVec2 b,ImVec2 c,ImU32 ca,ImU32 cb,ImU3
     draw->PrimWriteIdx(ImDrawIdx(base));draw->PrimWriteIdx(ImDrawIdx(base+1));draw->PrimWriteIdx(ImDrawIdx(base+2));
     draw->PrimWriteVtx(a,uv,ca);draw->PrimWriteVtx(b,uv,cb);draw->PrimWriteVtx(c,uv,cc);
 }
+void drawSpikePie(ImDrawList* draw,const Pie& pie,ImVec2 origin,float fit){
+    ImVec2 center(origin.x+pie.x*fit,origin.y+pie.y*fit);
+    float radius=pie.radius*fit;
+    double used=0;
+    auto edge=[&](double fraction,float offset){
+        double angle=fraction*.06283185307179586;
+        return ImVec2(center.x+float(std::sin(angle))*(radius+offset),center.y-float(std::cos(angle))*(radius*.90f+offset));
+    };
+    for(const auto& slice:pie.slices){
+        double end=std::min(100.,used+slice.value);
+        if(end<=used)continue;
+        int steps=std::max(1,int(std::ceil((end-used)*.01*std::clamp(radius*1.6f,32.f,256.f))));
+        ImVec2 a=edge(used,0),outerA=edge(used,1);
+        ImU32 transparent=slice.color&~IM_COL32_A_MASK;
+        for(int i=1;i<=steps;++i){
+            double at=used+(end-used)*i/steps;
+            ImVec2 b=edge(at,0),outerB=edge(at,1);
+            triangle(draw,center,a,b,slice.color,slice.color,slice.color);
+            triangle(draw,a,outerA,outerB,slice.color,transparent,transparent);
+            triangle(draw,a,outerB,b,slice.color,transparent,slice.color);
+            a=b;outerA=outerB;
+        }
+        used=end;
+    }
+}
 void drawPie(ImDrawList* draw,const Pie& pie,ImVec2 origin,float fit){
     if(pie.radius<=0)return;
+    if(pie.flat){drawSpikePie(draw,pie,origin,fit);return;}
     double sum=0;int visibleSlices=0;for(const auto& slice:pie.slices){sum+=slice.value;if(slice.value>0)++visibleSlices;}if(sum<=0)return;
     float radius=pie.radius*fit,depth=pie.depth*fit;ImVec2 center(origin.x+pie.x*fit,origin.y+pie.y*fit);
     auto point=[&](float angle,float elevation,float inset=0){return ImVec2(center.x+std::cos(angle)*(radius-inset),center.y+std::sin(angle)*(radius-inset)*.64f+elevation);};
@@ -238,7 +305,7 @@ void drawRuntimeOverlays(ImDrawList* draw,ImVec2 origin,ImVec2 size,int route,Im
     for(const auto& source:mirrors()){
         auto mirror=mirrorForOutput(source,0);const auto& v=mirror.values;const auto& s=mirror.style;int type=int(v[33]);
         if(v[0]<.5||!(int(v[14])&(1<<mode))||!(int(v[32])&mask)||type<1||type>3||v[9]<=0)continue;
-        if((type==1&&debug.counter.empty())||(type>=2&&debug.path.empty()))continue;
+        if((type==1&&debug.counter.empty())||((type==2||type==3)&&debug.path.empty()))continue;
         auto computed=layout(mirror,size,debug);if(computed.width<8||computed.height<8)continue;
         auto offset=runtimeMirrorPosition(v,size,ImVec2(computed.width,computed.height));
         ImVec2 point(std::floor(origin.x+offset.x),std::floor(origin.y+offset.y)),end(point.x+computed.width,point.y+computed.height);

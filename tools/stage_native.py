@@ -12,7 +12,7 @@ target = system + '-' + architecture
 destination = ROOT / 'build/native-artifacts' / target
 destination.mkdir(parents=True, exist_ok=True)
 library = 'toolscreen.dll' if system == 'windows' else 'libtoolscreen.dylib' if system == 'macos' else 'libtoolscreen.so'
-names = [library] + (['macless-capture.exe'] if system == 'windows' else [])
+names = [library] + (['macscreen-capture.exe'] if system == 'windows' else [])
 files = {}
 for name in names:
     shutil.copy2(ROOT / 'build/native' / name, destination / name)

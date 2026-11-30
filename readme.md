@@ -1,47 +1,49 @@
-# Macless
+# macscreen
 
-Resizing, EyeZoom, and useful F3 overlays for Minecraft speedrunning. Built for macOS, Windows, and Linux.
+resizing, eyezoom, and useful f3 overlays for minecraft speedrunning. built for macos, windows, and linux.
 
-## Get it
+## get it
 
-[Download version 1.0.2](https://github.com/riye%2dprog/macless/releases/tag/v1.0.2). Choose the JAR matching Minecraft 1.16.1 or 26.3, put it in your mods folder, and restart. Fabric API is not required.
+[published releases](https://github.com/riye%2dprog/macless/releases). choose the jar matching minecraft 1.16.1 or 26.3, put it in your mods folder, and restart. fabric api is not required.
 
-Minecraft 26.3 needs Java 25. Minecraft 1.16.1 needs Java 17 or newer.
+minecraft 26.3 needs java 25. minecraft 1.16.1 needs java 17 or newer.
 
-Each JAR includes native libraries for Apple Silicon, Intel Macs, Windows x64, and Linux x64 and arm64. macOS targets version 14, although compatibility with macOS 14 still needs runtime verification. Linux requires glibc 2.28 or newer. Additional capture dependencies and exact build settings are listed in [build details](approval/build.json).
+each jar includes native libraries for apple silicon, intel macs, windows x64, and linux x64 and arm64. macos targets version 14, although compatibility with macos 14 still needs runtime verification. linux requires glibc 2.28 or newer. additional capture dependencies and exact build settings are listed in [build details](approval/build.json).
 
-26.3 supports OpenGL, Vulkan, and Metal through a compatible external mcopt backend. 1.16.1 uses OpenGL.
+26.3 supports opengl, vulkan, and metal through a compatible external mcopt backend. 1.16.1 supports opengl and compatible meshnet direct metal or vulkan builds.
 
-## Use it
+## use it
 
-Ctrl+I or F8 opens the interface. F6 toggles Thin, F7 Wide, F9 EyeZoom, F5 Preemptive, and F10 Fullscreen. Shortcuts can be changed, combined into chords, or set to hold. Resize shortcuts also work in menus, except while typing in chat, text fields, books, or signs. Gameplay remaps and camera scaling stay inactive in menus.
+ctrl+i or f8 opens the interface. f6 toggles thin, f7 wide, f9 eyezoom, f5 preemptive, and f10 fullscreen. shortcuts can be changed, combined into chords, or set to hold. resize shortcuts also work in menus, except while typing in chat, text fields, books, or signs. camera scaling applies during play. if the pointer jumps when you open macscreen, turn on “keep cursor position in macscreen” under controls.
 
-Resizing changes the actual game render target inside the existing window. The operating system window keeps its size. EyeZoom magnifies that image beside the game viewport, with measuring labels from 1 to 9.
+open rebinding, enable gameplay rebinds, and click add binding. press and release the physical key, then the game key. click either key in a row to edit it. hold modifier can require shift, ctrl, alt, or the system key for all bindings. either side works. minimum repeat delay spaces out held key repeats by up to 2000 ms. 0 uses your keyboard’s timing. chat, searches, and menus keep their normal keyboard input.
 
-Normal mouse scaling applies to both axes. Boat Eye uses godsens (0.02291165) in the vanilla camera input, preserves your normal turn rate with whole mouse counts, and slows EyeZoom independently. Set Ninjabrain’s 1.13+ sensitivity to 0.02291165 and its tall resolution to match EyeZoom. Your saved Minecraft sensitivity stays unchanged. Values go up to 20x, while effective turn gain stays within vanilla sensitivity limits.
+resizing changes the actual game render target inside the existing window. the operating system window keeps its size. eyezoom magnifies that image beside the game viewport, with measuring labels from 1 to 9.
 
-The profiler redraws the section selected through vanilla number keys. Mapless appears when the selected section contains the block entity entry. Neither searches hidden profiler branches, and the entity counter uses the displayed F3 counter.
+normal mouse scaling applies to both axes. boat eye uses godsens (0.02291165) in the vanilla camera input, preserves your normal turn rate with whole mouse counts, and slows eyezoom independently. set ninjabrain’s 1.13+ sensitivity to 0.02291165 and its tall resolution to match eyezoom. your saved minecraft sensitivity stays unchanged. values go up to 20x, while effective turn gain stays within vanilla sensitivity limits.
 
-Overlay size, position, font, colors, opacity, padding, and visible content are editable under Layout. Click a numeric field to type a value, then press Enter or leave the field to apply it. Settings save automatically in `config/macless/`.
+the profiler redraws the section selected through vanilla number keys. mapless uses the same spike pie in every enabled resizing mode. the orange number is the block entity share of the selected section. the green number is the unspecified share. a number appears only when its row is present. the entity counter uses the displayed f3 counter.
 
-Ninjabrain integration displays the bot's local API output. Enable the API in the bot first. There is no Ninjabrain overlay and no OBS output route.
+overlay size, position, font, colors, opacity, padding, and visible content are editable under layout. click a numeric field to type a value, then press enter or leave the field to apply it. settings save automatically in `config/macscreen/`. on the first launch, macscreen copies your existing settings and window layout from `config/macless/` if available.
 
-## Status
+open ninjabrain bot and turn on “mirror in game” in macscreen’s ninjabrain tab. “position and crop” opens the mirror in layout. on macos, allow screen recording for the game and keep the bot window unminimized. on wayland, choose the bot window in the system picker.
 
-This release is not approved for submitted runs.
+## status
 
-[Binary hashes](approval/artifacts.json) and [test results](approval/evidence/release%2d1.0.2.json) are available.
+this release is not approved for submitted runs.
 
-## Build
+[binary hashes](approval/artifacts.json) and [test results](approval/evidence/release%2d1.0.2.json) cover the published 1.0.2 release.
 
-Use Java 25, Python 3, CMake 3.24 or newer, and a C++20 compiler. FreeType is built from pinned source on every platform. The Gradle wrapper verifies its distribution checksum.
+## build
+
+use java 25, python 3, cmake 3.24 or newer, and a c++20 compiler. freetype is built from pinned source on every platform. the gradle wrapper verifies its distribution checksum.
 
 ```sh
 ./gradlew assemble :legacy:assemble check
 ```
 
-The platform workflow builds five native targets and assembles both universal JARs. [Hosted checks](https://github.com/riye%2dprog/macless/actions) build each update. Detailed release and QA commands, dependency versions, and local verification setup are in [build details](approval/build.json). QA controllers and fixtures are excluded from release JARs.
+the platform workflow builds five native targets and assembles both universal jars. [hosted checks](https://github.com/riye%2dprog/macless/actions) build each update. detailed release and qa commands, dependency versions, and local verification setup are in [build details](approval/build.json). qa controllers and fixtures are excluded from release jars.
 
-## License
+## license
 
-MIT.
+mit.

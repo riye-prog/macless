@@ -521,7 +521,7 @@ class NativeTests(unittest.TestCase):
                 LIBRARY.ts_reset()
                 self.assertEqual(LIBRARY.ts_load(str(path).encode()),1)
                 self.assertEqual(LIBRARY.ts_save(),1)
-                self.assertTrue(path.read_text().startswith('toolscreen 6\n'))
+                self.assertTrue(path.read_text().startswith('toolscreen 8\n'))
                 self.assertIn('"Profiler"',path.read_text())
                 self.assertEqual(int(plan()[-1][19]),asset)
 
@@ -533,6 +533,19 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(len(plan()),3)
         LIBRARY.ts_edit_mirror(second,0,0)
         self.assertEqual(len(plan()),1)
+
+    def test_overlapping_holds_return_to_the_still_pressed_mode(self):
+        bind(1,[58]);bind(2,[59]);LIBRARY.ts_set(97,1);LIBRARY.ts_set(98,1)
+        input_event(58);self.assertEqual(LIBRARY.ts_get(0),1)
+        input_event(59);self.assertEqual(LIBRARY.ts_get(0),2)
+        input_event(59,action=0);self.assertEqual(LIBRARY.ts_get(0),1)
+        input_event(58,action=0);self.assertEqual(LIBRARY.ts_get(0),0)
+
+    def test_releasing_older_hold_does_not_interrupt_newer_hold(self):
+        bind(1,[58]);bind(2,[59]);LIBRARY.ts_set(97,1);LIBRARY.ts_set(98,1)
+        input_event(58);input_event(59);input_event(58,action=0)
+        self.assertEqual(LIBRARY.ts_get(0),2)
+        input_event(59,action=0);self.assertEqual(LIBRARY.ts_get(0),0)
 
     def test_hold_binding_restores_previous_mode_even_if_panel_opens(self):
         LIBRARY.ts_set(99,1)
@@ -595,6 +608,76 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(list(result),[5,98])
         LIBRARY.ts_remap_key(7,100,result)
         self.assertEqual(list(result),[7,100])
+
+    def test_v6_key_swaps_migrate_as_gameplay_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=pathlib.Path(directory)/"settings.conf"
+            LIBRARY.ts_load(str(path).encode())
+            LIBRARY.ts_bind_remap(4,97,5,98)
+            self.assertTrue(LIBRARY.ts_save())
+            saved=path.read_text().replace('toolscreen 8\n','toolscreen 6\n',1)
+            path.write_text(saved)
+            self.assertTrue(LIBRARY.ts_load(str(path).encode()))
+            self.assertTrue(LIBRARY.ts_save())
+            self.assertIn('4 97 5 98\n',path.read_text())
+            self.assertIn('5 98 4 97\n',path.read_text())
+            self.assertEqual(path.with_suffix('.conf.v6.bak').read_text(),saved)
+
+    def test_v7_keeps_gameplay_outputs_and_retires_text_only_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=pathlib.Path(directory)/"settings.conf"
+            LIBRARY.ts_load(str(path).encode())
+            LIBRARY.ts_bind_remap(4,97,5,98)
+            LIBRARY.ts_set(112,1)
+            self.assertTrue(LIBRARY.ts_save())
+            legacy=path.read_text().replace('toolscreen 8\n','toolscreen 7\n',1)
+            legacy=legacy.replace('4 97 5 98\n','4 97 5 98 3 120 88\n').replace('5 98 4 97\n','5 98 4 97 2 121 89\n')
+            path.write_text(legacy)
+            self.assertTrue(LIBRARY.ts_load(str(path).encode()))
+            result=(ctypes.c_int*2)()
+            LIBRARY.ts_remap_key(4,97,result)
+            self.assertEqual(list(result),[5,98])
+            LIBRARY.ts_remap_key(5,98,result)
+            self.assertEqual(list(result),[5,98])
+            self.assertTrue(LIBRARY.ts_save())
+            self.assertEqual(path.with_suffix('.conf.v7.bak').read_text(),legacy)
+
+    def test_gameplay_rebinding_page_captures_and_edits_keys(self):
+        ui=UiSession()
+        def click(control):
+            left,top,right,bottom=ui.bounds(control)
+            ui.click((left+right)/2,(top+bottom)/2)
+        def key(scan,code):
+            LIBRARY.ts_ui_physical_key(scan,code,0,1)
+            LIBRARY.ts_ui_physical_key(scan,code,0,0)
+            ui.frame(2)
+        click(-5)
+        click(731)
+        key(4,97)
+        key(5,98)
+        LIBRARY.ts_set(112,1)
+        result=(ctypes.c_int*2)()
+        LIBRARY.ts_remap_key(4,97,result)
+        self.assertEqual(list(result),[5,98])
+        click(10004)
+        key(6,99)
+        click(9404)
+        key(7,100)
+        LIBRARY.ts_remap_key(4,97,result)
+        self.assertEqual(list(result),[4,97])
+        LIBRARY.ts_remap_key(7,100,result)
+        self.assertEqual(list(result),[6,99])
+
+    def test_bot_window_fits_its_crop_and_hides_stale_frames(self):
+        source=LIBRARY.ts_add_image(b"window:ninjabrain")
+        LIBRARY.ts_image_size(source,640,320)
+        layer=next(row for row in plan() if int(row[19])==source)
+        self.assertAlmostEqual(layer[6]*1920/(layer[7]*1080),2,places=5)
+        LIBRARY.ts_edit_image(source,3,.5)
+        layer=next(row for row in plan() if int(row[19])==source)
+        self.assertAlmostEqual(layer[6]*1920/(layer[7]*1080),1,places=5)
+        LIBRARY.ts_image_size(source,0,0)
+        self.assertFalse(any(int(row[19])==source for row in plan()))
 
     def test_remapping_configuration_survives_reload(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -710,6 +793,57 @@ class NativeTests(unittest.TestCase):
         LIBRARY.ts_debug_clear()
         self.assertEqual(struct.unpack_from('II',overlay())[0],0)
 
+    def test_mapless_recognizes_the_modern_extraction_section(self):
+        profile_rows(['extractVisibleBlockEntitiesForRendering'])
+        values=(ctypes.c_double*10)();LIBRARY.ts_feature_probe(values,10)
+        self.assertEqual(values[2],1)
+        self.assertEqual(values[3],2.5)
+
+    def test_mapless_spike_percentages_in_every_mode(self):
+        LIBRARY.ts_edit_mirror(2,0,1)
+        def frame(section,block_name,blocks=71.89,remainder=2.34):
+            rows=(ctypes.c_double*10)(12,blocks,7,0xec6e4e,100-blocks-remainder,3,0xe446c4,remainder,1,0x46ce66)
+            LIBRARY.ts_debug_pie(section,block_name+b'\nentities\nunspecified',rows,3)
+            return overlay()
+        def digits(data,rgb):
+            count=struct.unpack_from('I',data)[0]
+            vertices=list(struct.iter_unpack('5fI',data[8:8+count*24]))
+            glyphs=[]
+            for i in range(0,count,3):
+                tri=vertices[i:i+3]
+                if all(v[-1]&0xffffff==rgb for v in tri) and len({v[3:5] for v in tri})>1:
+                    glyphs.extend(v[3:5] for v in tri)
+            return glyphs
+        custom_mode=LIBRARY.ts_add_mode(b"Custom")
+        LIBRARY.ts_set(11,0)
+        for mode in (0,1,2,3,4,custom_mode):
+            LIBRARY.ts_set(0,mode)
+            self.assertEqual(LIBRARY.ts_get(0),mode)
+            for section,name in [(b'root/gameRenderer/level/entities',b'blockentities'),(b'root/frame/extract/level',b'blockEntities')]:
+                data=frame(section,name)
+                orange=digits(data,0x45aef9)
+                green=digits(data,0x76b900)
+                self.assertTrue(orange and green)
+                self.assertEqual(orange,digits(frame(section,name,71.01),0x45aef9))
+                self.assertNotEqual(orange,digits(frame(section,name,72),0x45aef9))
+                self.assertNotEqual(green,digits(frame(section,name,remainder=3),0x76b900))
+            profile_rows(['unspecified'],b'root')
+            self.assertEqual(struct.unpack_from('I',overlay())[0],0)
+            profile_rows(['entities','unspecified'],b'root/frame/extract/level')
+            self.assertFalse(digits(overlay(),0x45aef9))
+            self.assertTrue(digits(overlay(),0x76b900))
+            LIBRARY.ts_debug_clear()
+            self.assertEqual(struct.unpack_from('I',overlay())[0],0)
+        names=['other'+str(index) for index in range(34)]+['block_entities','unspecified']
+        profile_rows(names,b'root/gameRenderer/level/entities')
+        self.assertEqual(probe()[1],len(names))
+        self.assertTrue(digits(overlay(),0x45aef9))
+        self.assertTrue(digits(overlay(),0x76b900))
+        LIBRARY.ts_edit_mirror(2,14,1<<1)
+        self.assertEqual(struct.unpack_from('I',overlay())[0],0)
+        LIBRARY.ts_set(0,1)
+        self.assertTrue(digits(overlay(),0x45aef9))
+
     def test_mapless_uses_only_the_current_profiler_selection(self):
         for name,color in [(b'blockentities',0xec6e4e),(b'blockEntities',0xc6c66e)]:
             LIBRARY.ts_debug_clear()
@@ -817,6 +951,36 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(LIBRARY.ts_ui_escape_active(),1);ui.key(27);ui.release()
             self.assertEqual(saved_image_values(path,source)[5:9],before[5:9])
 
+    def test_prediction_layers_migrate_to_a_single_window_mirror(self):
+        for existing in (False,True):
+            with self.subTest(existing=existing), tempfile.TemporaryDirectory() as directory:
+                LIBRARY.ts_reset()
+                path=pathlib.Path(directory)/'settings.conf'
+                LIBRARY.ts_load(os.fsencode(path))
+                if existing:
+                    source=LIBRARY.ts_add_image(b'window:ninjabrain')
+                    LIBRARY.ts_edit_image(source,5,.42)
+                self.assertEqual(LIBRARY.ts_save(),1)
+                records=path.read_text().splitlines()
+                for i,record in enumerate(records):
+                    if record.startswith('"Profiler" ') or record.startswith('"Mapless" '):
+                        fields=shlex.split(record)
+                        fields[34]='4'
+                        fields[1]='1'
+                        fields[6]='.15'
+                        records[i]='"Old predictions" '+' '.join(fields[1:])
+                path.write_text('\n'.join(records)+'\n')
+                for _ in range(2):
+                    LIBRARY.ts_reset()
+                    self.assertEqual(LIBRARY.ts_load(os.fsencode(path)),1)
+                    self.assertEqual(LIBRARY.ts_save(),1)
+                    self.assertEqual(path.read_text().count('"window:ninjabrain"'),1)
+                    self.assertNotIn('"Old predictions"',path.read_text())
+                    values=saved_image_values(path,100)
+                    self.assertEqual(values[0],1)
+                    self.assertAlmostEqual(values[5],.42 if existing else .15)
+                self.assertEqual(LIBRARY.ts_add_mirror(b'Predictions',5),-1)
+
     def test_ninjabrain_data_does_not_draw_a_runtime_layer(self):
         data=(ROOT/'tests/fixtures/ninjabrain-1.5.2.json').read_bytes();LIBRARY.ts_ninja_update(data,b'');LIBRARY.ts_set(134,1);LIBRARY.ts_set(135,3)
         self.assertEqual(len(overlay()),8);self.assertEqual(len(overlay(1)),8)
@@ -824,11 +988,11 @@ class NativeTests(unittest.TestCase):
     def test_v4_migration_keeps_an_immutable_original(self):
         with tempfile.TemporaryDirectory() as directory:
             path=pathlib.Path(directory)/'settings.conf';LIBRARY.ts_load(str(path).encode());LIBRARY.ts_save()
-            original=path.read_text().replace('toolscreen 6\n','toolscreen 4\n',1);path.write_text(original)
+            original=path.read_text().replace('toolscreen 8\n','toolscreen 4\n',1);path.write_text(original)
             LIBRARY.ts_reset();self.assertEqual(LIBRARY.ts_load(str(path).encode()),1);self.assertEqual(LIBRARY.ts_save(),1)
             backup=pathlib.Path(str(path)+'.v4.bak');self.assertEqual(backup.read_text(),original)
             LIBRARY.ts_set(39,2);LIBRARY.ts_save();self.assertEqual(backup.read_text(),original)
-            self.assertTrue(path.read_text().startswith('toolscreen 6\n'))
+            self.assertTrue(path.read_text().startswith('toolscreen 8\n'))
 
     def test_overlay_long_names_render_every_glyph(self):
         index=LIBRARY.ts_add_mirror(b'Profiler',2)
@@ -893,7 +1057,7 @@ class NativeTests(unittest.TestCase):
     def test_v5_profiles_migrate_with_a_backup(self):
         with tempfile.TemporaryDirectory() as directory:
             path=pathlib.Path(directory)/'settings.conf';LIBRARY.ts_load(str(path).encode());LIBRARY.ts_save()
-            original=path.read_text().replace('toolscreen 6\n','toolscreen 5\n',1);path.write_text(original)
+            original=path.read_text().replace('toolscreen 8\n','toolscreen 5\n',1);path.write_text(original)
             self.assertEqual(LIBRARY.ts_load(str(path).encode()),1);self.assertEqual(LIBRARY.ts_save(),1)
             self.assertEqual(pathlib.Path(str(path)+'.v5.bak').read_text(),original)
             self.assertEqual(mirror_output(1)[40:],mirror_output(1,1)[40:])

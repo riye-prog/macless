@@ -21,7 +21,7 @@ public final class SmokeHarness {
 
     private static final class CaptureTarget extends RenderTarget {
         CaptureTarget(GpuTextureView texture) {
-            super("Macless test readback", texture.texture().getFormat(), null);
+            super("Macscreen test readback", texture.texture().getFormat(), null);
             colorTexture = texture.texture();
             colorTextureView = texture;
             width = colorTexture.getWidth(0);
@@ -63,7 +63,7 @@ public final class SmokeHarness {
                 NativeBridge.set(9, 0.04);
                 NativeBridge.set(10, 0.04);
                 var device = RenderSystem.getDevice();
-                source = new TextureTarget("Macless test source", 320, 960, GpuFormat.RGBA8_UNORM, null);
+                source = new TextureTarget("Macscreen test source", 320, 960, GpuFormat.RGBA8_UNORM, null);
                 var encoder = device.createCommandEncoder();
                 encoder.clearColorTexture(source.getColorTexture(), new Vector4f(0, 1, 0, 1));
                 float[] plan = NativeBridge.plan(800, 450, 320, 960, false, 0);

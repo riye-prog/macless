@@ -54,20 +54,20 @@ public final class UiColorCompositor {
         if (sceneTexture == null || sceneTexture.getWidth(0) != width || sceneTexture.getHeight(0) != height || sceneTexture.getFormat() != target.texture().getFormat()) {
             if (sceneView != null) sceneView.close();
             if (sceneTexture != null) sceneTexture.close();
-            sceneTexture = device.createTexture("Macless UI scene", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST, target.texture().getFormat(), width, height, 1, 1);
+            sceneTexture = device.createTexture("Macscreen UI scene", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST, target.texture().getFormat(), width, height, 1, 1);
             sceneView = device.createTextureView(sceneTexture);
         }
         if (layerTexture == null || layerTexture.getWidth(0) != region.width() || layerTexture.getHeight(0) != region.height()) {
             if (layerView != null) layerView.close();
             if (layerTexture != null) layerTexture.close();
-            layerTexture = device.createTexture("Macless linear UI", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA16_FLOAT, region.width(), region.height(), 1, 1);
+            layerTexture = device.createTexture("Macscreen linear UI", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA16_FLOAT, region.width(), region.height(), 1, 1);
             layerView = device.createTextureView(layerTexture);
         }
         int bottom = height - region.bottom();
         if (!GlUiSceneCopy.copy(target.texture(), sceneTexture, region, height)) encoder.copyTextureToTexture(target.texture(), sceneTexture, 0, region.left(), bottom, region.left(), bottom, region.width(), region.height());
         if (uniforms == null) {
             int alignment = Math.max(16, device.getDeviceInfo().limits().minUniformOffsetAlignment());
-            uniforms = new MappableRingBuffer(() -> "Macless UI region", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_WRITE, alignment);
+            uniforms = new MappableRingBuffer(() -> "Macscreen UI region", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_WRITE, alignment);
             regionData = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
         }
         regionData.clear();
@@ -77,7 +77,7 @@ public final class UiColorCompositor {
     }
 
     public static void resolve(CommandEncoder encoder, GpuTextureView target) {
-        try (RenderPass pass = encoder.createRenderPass(() -> "Macless linear UI resolve", target, Optional.empty())) {
+        try (RenderPass pass = encoder.createRenderPass(() -> "Macscreen linear UI resolve", target, Optional.empty())) {
             pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
             var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
             pass.setUniform("SceneSampler", sceneView, sampler);

@@ -1,5 +1,9 @@
 package dev.riye.toolscreen.mixin;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.riye.toolscreen.MenuCursorPosition;
+import dev.riye.toolscreen.ToolscreenScreen;
+import org.lwjgl.glfw.GLFW;
 import dev.riye.toolscreen.BoatEyeMouse;
 import dev.riye.toolscreen.NativeBridge;
 import dev.riye.toolscreen.Toolscreen;
@@ -18,6 +22,37 @@ import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 @Mixin(MouseHandler.class)
 public abstract class LegacyMouseMixin {
+    @Shadow private double xpos;
+    @Shadow private double ypos;
+    @Unique private MenuCursorPosition macscreenFreeCursor;
+
+    @Inject(method="grabMouse",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/platform/InputConstants;grabOrReleaseMouse(JIDD)V"))
+    private void macscreenRememberCursor(CallbackInfo callback) {
+        macscreenFreeCursor=null;
+        if(!Toolscreen.ready||!NativeBridge.preserveMenuCursor())return;
+        long window=net.minecraft.client.Minecraft.getInstance().getWindow().getWindow();
+        double[] x=new double[1],y=new double[1];
+        GLFW.glfwGetCursorPos(window,x,y);
+        macscreenFreeCursor=new MenuCursorPosition(window,x[0],y[0]);
+    }
+
+    @Redirect(method="releaseMouse",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/platform/InputConstants;grabOrReleaseMouse(JIDD)V"))
+    private void macscreenReleaseCursor(long window,int mode,double x,double y) {
+        var game=net.minecraft.client.Minecraft.getInstance();
+        var saved=macscreenFreeCursor;
+        macscreenFreeCursor=null;
+        if(saved==null||saved.window()!=window||!(game.screen instanceof ToolscreenScreen)||!Toolscreen.ready||!NativeBridge.preserveMenuCursor()){
+            InputConstants.grabOrReleaseMouse(window,mode,x,y);
+            return;
+        }
+        GLFW.glfwSetInputMode(window,GLFW.GLFW_CURSOR,mode);
+        xpos=saved.windowX(game.getWindow().getScreenWidth());
+        ypos=saved.windowY(game.getWindow().getScreenHeight());
+        double[] currentX=new double[1],currentY=new double[1];
+        GLFW.glfwGetCursorPos(window,currentX,currentY);
+        if(Math.abs(currentX[0]-xpos)>.5||Math.abs(currentY[0]-ypos)>.5)GLFW.glfwSetCursorPos(window,xpos,ypos);
+    }
+
     @Shadow private double accumulatedDX;
     @Shadow private double accumulatedDY;
     @Unique private final BoatEyeMouse toolscreenMouse=new BoatEyeMouse();

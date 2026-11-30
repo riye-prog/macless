@@ -39,7 +39,7 @@ public final class WorldHarness {
     private WorldHarness(){}
 
     private static final class CaptureTarget extends RenderTarget {
-        CaptureTarget(GpuTextureView texture){super("Macless world test",texture.texture().getFormat(),null);colorTexture=texture.texture();colorTextureView=texture;width=colorTexture.getWidth(0);height=colorTexture.getHeight(0);}
+        CaptureTarget(GpuTextureView texture){super("Macscreen world test",texture.texture().getFormat(),null);colorTexture=texture.texture();colorTextureView=texture;width=colorTexture.getWidth(0);height=colorTexture.getHeight(0);}
     }
 
     public static void tick(){
@@ -51,7 +51,7 @@ public final class WorldHarness {
             NativeBridge.reset();game.options.renderDistance().set(4);game.options.fov().set(30);game.options.pauseOnLostFocus=false;
             if(Boolean.getBoolean("toolscreen.features"))RuntimeVerification.start();
             if(Boolean.getBoolean("toolscreen.sources")&&!Boolean.getBoolean("toolscreen.features")){boolean available=NativeBridge.captureAvailable();Toolscreen.LOGGER.info("TOOLSCREEN_WINDOW_CAPTURE_PERMISSION available={}",available);prepareSources();if(available){NativeBridge.startSource(9999,"window:self");windowCaptureActive=true;}}
-            LevelSettings settings=new LevelSettings("Macless verification",GameType.CREATIVE,new LevelSettings.DifficultySettings(Difficulty.PEACEFUL,false,true),true,WorldDataConfiguration.DEFAULT);
+            LevelSettings settings=new LevelSettings("Macscreen verification",GameType.CREATIVE,new LevelSettings.DifficultySettings(Difficulty.PEACEFUL,false,true),true,WorldDataConfiguration.DEFAULT);
             String name="toolscreen-verification-"+System.currentTimeMillis();
             game.createWorldOpenFlows().createFreshLevel(name,settings,new WorldOptions(26,false,false),WorldPresets::createTestWorldDimensions,game.gui.screen());
         }

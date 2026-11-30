@@ -115,7 +115,7 @@ public final class Compositor {
         parameters.limit(stride * layerCapacity);
         GpuBuffer buffer = uniforms.currentBuffer();
         encoder.writeToBuffer(buffer.slice(), parameters);
-        try (RenderPass pass = encoder.createRenderPass(() -> "Macless compositor", output.view,
+        try (RenderPass pass = encoder.createRenderPass(() -> "Macscreen compositor", output.view,
                 Optional.of(new Vector4f((float) settings[8], (float) settings[9], (float) settings[10], 1)))) {
             pass.setPipeline(RenderSystem.getCompiledPipeline(PIPELINE));
             for (int layer = 0; layer < plan.length / 20; layer++) {
@@ -136,7 +136,7 @@ public final class Compositor {
     private static void ensureOutput(GpuDevice device,OutputTarget output,int width,int height,GpuFormat format) {
         if (output.texture != null && output.texture.getWidth(0)==width&&output.texture.getHeight(0)==height&&output.texture.getFormat()==format)return;
         output.close();
-        output.texture = device.createTexture("Macless output", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC,
+        output.texture = device.createTexture("Macscreen output", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC,
             format, width, height, 1, 1);
         output.view = device.createTextureView(output.texture);
     }
@@ -147,7 +147,7 @@ public final class Compositor {
         int alignment=Math.max(1,device.getDeviceInfo().limits().minUniformOffsetAlignment());
         stride=((80+alignment-1)/alignment)*alignment;
         layerCapacity=Math.max(8,Integer.highestOneBit(Math.max(1,count-1))<<1);
-        uniforms=new MappableRingBuffer(()->"Macless layer uniforms",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_MAP_WRITE,stride*layerCapacity);
+        uniforms=new MappableRingBuffer(()->"Macscreen layer uniforms",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_MAP_WRITE,stride*layerCapacity);
         parameters=ByteBuffer.allocateDirect(stride*layerCapacity).order(ByteOrder.nativeOrder());
     }
 

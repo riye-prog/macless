@@ -22,7 +22,7 @@ public final class ModernVisualProbe {
     private static final Path DIRECTORY=Path.of("verification");
     private ModernVisualProbe(){}
     private static final class CaptureTarget extends RenderTarget {
-        CaptureTarget(GpuTextureView view){super("Macless visual verification",view.texture().getFormat(),null);colorTexture=view.texture();colorTextureView=view;width=colorTexture.getWidth(0);height=colorTexture.getHeight(0);}
+        CaptureTarget(GpuTextureView view){super("Macscreen visual verification",view.texture().getFormat(),null);colorTexture=view.texture();colorTextureView=view;width=colorTexture.getWidth(0);height=colorTexture.getHeight(0);}
     }
     public static void tick(){
         if(!Boolean.getBoolean("toolscreen.visual"))return;
@@ -60,10 +60,10 @@ public final class ModernVisualProbe {
             if(!acknowledgement.isEmpty()&&--acknowledgementFrames<=0){Files.writeString(DIRECTORY.resolve("visual-ack"),acknowledgement);acknowledgement="";}
             if(++frames==30)capture=true;
             if(Files.exists(DIRECTORY.resolve("visual-close")))game.stop();
-        }catch(Exception failure){Toolscreen.LOGGER.error("Macless visual verification failed",failure);}
+        }catch(Exception failure){Toolscreen.LOGGER.error("Macscreen visual verification failed",failure);}
     }
     public static void observe(GpuTextureView frame){
         if(!opened||!capture)return;capture=false;
-        Screenshot.takeScreenshot(new CaptureTarget(frame),image->{try(image){Files.createDirectories(DIRECTORY);image.writeToFile(DIRECTORY.resolve("visual-window.png"));Toolscreen.LOGGER.info("TOOLSCREEN_VISUAL_READY backend={}",Toolscreen.backend());}catch(Exception failure){Toolscreen.LOGGER.error("Macless visual capture failed",failure);}});
+        Screenshot.takeScreenshot(new CaptureTarget(frame),image->{try(image){Files.createDirectories(DIRECTORY);image.writeToFile(DIRECTORY.resolve("visual-window.png"));Toolscreen.LOGGER.info("TOOLSCREEN_VISUAL_READY backend={}",Toolscreen.backend());}catch(Exception failure){Toolscreen.LOGGER.error("Macscreen visual capture failed",failure);}});
     }
 }

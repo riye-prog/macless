@@ -65,6 +65,10 @@ def main():
         buffer = sample.get_buffer()
         data = buffer.extract_dup(0, buffer.get_size())
         pixels = data if stride == width * 4 else b''.join(data[row * stride:row * stride + width * 4] for row in range(height))
+        frame = width, height, pixels
+        if state.get('previous_frame') == frame:
+            return Gst.FlowReturn.OK
+        state['previous_frame'] = frame
         try:
             sys.stdout.buffer.write(struct.pack('>IIII', 0x4d434631, width, height, len(pixels)))
             sys.stdout.buffer.write(pixels)
@@ -94,7 +98,7 @@ def main():
 
     def created(result):
         state['session'] = result['session_handle']
-        types = available('AvailableSourceTypes', 3) & 3
+        types = available('AvailableSourceTypes', 3) & (2 if 'bot-portal' in sys.argv else 3)
         cursor_modes = available('AvailableCursorModes', 1)
         cursor = next((mode for mode in (1, 2, 4) if cursor_modes & mode), 1)
         if not types:

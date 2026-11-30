@@ -12,24 +12,44 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class NativeBridge {
     private NativeBridge() {}
 
+    static Path settingsDirectory(Path root) throws IOException {
+        Path directory = root.resolve("macscreen");
+        if (Files.isDirectory(directory)) return directory;
+        String[] settings = {"settings.conf", "settings.conf.bak", "ui-state.conf"};
+        for (String previousName : new String[]{"macless", "toolscreen-native"}) {
+            Path previous = root.resolve(previousName);
+            if (!Files.isRegularFile(previous.resolve("settings.conf"))
+                    && !Files.isRegularFile(previous.resolve("settings.conf.bak"))
+                    && !Files.isRegularFile(previous.resolve("ui-state.conf"))) continue;
+            Path staging = Files.createTempDirectory(root, ".macscreen-");
+            try {
+                for (String name : settings) {
+                    Path source = previous.resolve(name);
+                    if (Files.isRegularFile(source)) Files.copy(source, staging.resolve(name));
+                }
+                try {
+                    Files.move(staging, directory);
+                } catch (java.nio.file.FileSystemException error) {
+                    if (!Files.isDirectory(directory)) throw error;
+                }
+            } finally {
+                for (String name : settings) Files.deleteIfExists(staging.resolve(name));
+                Files.deleteIfExists(staging);
+            }
+            return directory;
+        }
+        return Files.createDirectories(directory);
+    }
+
     public static void load() throws Exception {
         NativePlatform platform=NativePlatform.current();
         byte[] bytes;
         try (InputStream source = NativeBridge.class.getResourceAsStream(platform.resource())) {
-            if (source == null) throw new IOException("This Macless JAR has no native library for "+platform.os()+" "+platform.architecture());
+            if (source == null) throw new IOException("This Macscreen JAR has no native library for "+platform.os()+" "+platform.architecture());
             bytes = source.readAllBytes();
         }
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        Path configRoot = FabricLoader.getInstance().getConfigDir();
-        Path directory = configRoot.resolve("macless");
-        Files.createDirectories(directory);
-        Path previous = configRoot.resolve("toolscreen-native");
-        if (!Files.exists(directory.resolve("settings.conf"))) {
-            for (String name : new String[]{"settings.conf", "settings.conf.bak", "ui-state.conf"}) {
-                if (Files.exists(previous.resolve(name)) && !Files.exists(directory.resolve(name))) Files.copy(previous.resolve(name), directory.resolve(name));
-            }
-        }
-        Files.createDirectories(directory);
+        Path directory = settingsDirectory(FabricLoader.getInstance().getConfigDir());
         Path library = directory.resolve("toolscreen-" + digest.substring(0, 16) + platform.extension());
         if (!Files.exists(library) || !MessageDigest.isEqual(Files.readAllBytes(library), bytes)) {
             Path temporary = Files.createTempFile(directory, "native-", platform.extension());
@@ -38,9 +58,9 @@ public final class NativeBridge {
         }
         if (!platform.os().equals("macos")) DesktopPlatform.configure(directory);
         System.load(library.toAbsolutePath().toString());
-        Toolscreen.LOGGER.info("Macless native platform={} path={} sha256={} sha512={}",platform.os()+"-"+platform.architecture(),library.getFileName(),digest,HexFormat.of().formatHex(MessageDigest.getInstance("SHA-512").digest(bytes)));
+        Toolscreen.LOGGER.info("Macscreen native platform={} path={} sha256={} sha512={}",platform.os()+"-"+platform.architecture(),library.getFileName(),digest,HexFormat.of().formatHex(MessageDigest.getInstance("SHA-512").digest(bytes)));
         if (!initialize(directory.resolve("settings.conf").toString())) {
-            Toolscreen.LOGGER.warn("Macless settings were invalid; defaults are active");
+            Toolscreen.LOGGER.warn("Macscreen settings were invalid; defaults are active");
         }
     }
 
@@ -81,8 +101,9 @@ public final class NativeBridge {
     public static native int addSelectedImage(String path,boolean background);
     public static native int addMirror(String name,int preset);
     public static native void editAsset(int id,int field,double value);
-    public static native int[] remapKey(int scan,int key);
+    public static native int[] remapKey(int scan,int key,int modifiers);
     public static native boolean captureAvailable();
+    public static native boolean preserveMenuCursor();
     public static native void releaseHeldInput();
     public static native int inputEvent(int scan,int modifiers,int action,boolean gameplay,boolean editorAllowed);
     public static native float[] planForOutput(int width,int height,int viewWidth,int viewHeight,boolean suspended,double seconds,int route);
